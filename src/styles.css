@@ -161,6 +161,9 @@ main { max-width: 1450px; margin: auto; padding: 30px 34px 40px; }
 .lesson-name strong, .lesson-name > span { display: block; }
 .lesson-name strong { font-size: .91rem; font-weight: 750; }
 .lesson-name > span { color: var(--muted); font-size: .77rem; margin-top: 3px; }
+.break-row { min-height: 48px; color: var(--muted); }
+.break-icon { flex: 0 0 39px; display: grid; place-items: center; }
+.lesson-name > .break-name { margin-top: 0; color: var(--muted); font-size: .86rem; font-weight: 400; }
 .separator { padding: 0 2px; }
 .status { display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; font-size: .72rem; font-weight: 750; border-radius: 20px; padding: 5px 8px; color: #645a74; background: #f2eff6; }
 .status-on-time, .status-open { color: #22654c; background: #e5f5ec; }

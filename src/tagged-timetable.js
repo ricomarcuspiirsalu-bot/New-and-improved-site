@@ -1,3 +1,4 @@
+import { taggedBreaks, separateBreaks } from './timetable-breaks.js';
 import { times, weekdayLabel } from './timetable-parser.js';
 
 // This particular printout clips the final time headers and three entire class boxes.
@@ -9,6 +10,8 @@ function subjectOf(card, captions) {
   if (/^Eesti keel ja kirjandus\b/i.test(alt)) return 'EJK';
   if (/^B1 vene, soome, hispaania ja prantsuse keel\b/i.test(alt)) return 'B1 keel';
   // A complete caption elsewhere on the page can restore a clipped copy of the same lesson.
+  const bold = card.boldFields?.find((field) => alt === field || alt.startsWith(field + ' '));
+  if (bold) return bold;
   const complete = captions.find((caption) => alt === caption || alt.startsWith(caption + ' '));
   if (complete) return complete;
   if (/^Riigikaitse\b/.test(alt)) return 'Riigikaitse';
@@ -31,10 +34,16 @@ function periodLabels(words, cards, cropped) {
   const headings = header.filter((word) => /^\d{1,2}(?:$|\.\s*tund\b)/i.test(word.text)).sort((a, b) => a.x - b.x);
   if (headings.length < 2) return [];
   const clocks = header.filter((word) => /^\d{1,2}[:.]\d{2}/.test(word.text));
+  const breakCenters = [...header, ...words.filter((word) => word.vertical)]
+    .filter((word) => /lõuna|vahetund|õpiaeg|\blunch\b|\bbreak\b|\brecess\b/i.test(word.text))
+    .map((word) => word.vertical ? word.x : centerX(word));
   const columns = headings.map((heading, i) => {
     const x = centerX(heading);
     const gap = Math.min(...headings.filter((_, j) => i !== j).map((other) => Math.abs(centerX(other) - x)));
-    const clock = clocks.filter((word) => Math.abs(centerX(word) - x) < gap / 2)
+    const clock = clocks.filter((word) => {
+      const distance = Math.abs(centerX(word) - x);
+      return distance < gap / 2 && breakCenters.every((center) => distance < Math.abs(centerX(word) - center));
+    })
       .sort((a, b) => Math.abs(centerX(a) - x) - Math.abs(centerX(b) - x))[0];
     const grade = heading.text.match(/\b(G\d+)\b/i)?.[1];
     const override = (!grade || grade.toLowerCase() === group?.toLowerCase()) && times(heading.text).find((range) => range.end);
@@ -71,7 +80,8 @@ export function taggedTimetable(words, cards, fingerprint) {
     if (!periods.length) continue;
     const center = (card.top + card.bottom) / 2;
     const day = days.reduce((best, label) => Math.abs(label.center - center) < Math.abs(best.center - center) ? label : best);
-    add(day.day, periods[0], periods.at(-1), subjectOf(card, captions), roomOf(card));
+    const subject = subjectOf(card, captions);
+    add(day.day, periods[0], periods.at(-1), subject, roomOf(card));
   }
   if (cropped && columns.at(-1).number === 5) {
     const fifth = columns.at(-1);
@@ -82,5 +92,6 @@ export function taggedTimetable(words, cards, fingerprint) {
     const choices = [...subjects].map(([subject, rooms]) => ({ subject, room: [...rooms].join(' / ') }));
     return choices.length === 1 ? { day, start, end, ...choices[0] } : { day, start, end, subject: '', room: '', choices };
   }).sort((a, b) => a.day - b.day || a.start.localeCompare(b.start));
-  return rows.length ? rows : null;
+  const breaks = taggedBreaks(words, days.map((d) => d.day), Math.min(...cards.map((c) => c.top)), columns, rows);
+  return rows.length || breaks.length ? separateBreaks(rows, breaks) : null;
 }

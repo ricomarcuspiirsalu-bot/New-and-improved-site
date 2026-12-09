@@ -128,9 +128,9 @@ export function createPdfViewer(importRows, showReview) {
     try {
       const { readTimetable } = await import('./pdf.js');
       const parsed = await readTimetable(pdf, (text) => { status.textContent = text; });
-      const result = await importRows(parsed.rows, parsed.legacyRows);
+      const result = await importRows(parsed);
       status.textContent = result.summary;
-      if (result.review.length || !parsed.rows.length) {
+      if (result.review.length || (!parsed.rows.length && !parsed.breaks.length)) {
         review = { rows: result.review, text: parsed.text };
         find('.review-pdf').hidden = false;
       }

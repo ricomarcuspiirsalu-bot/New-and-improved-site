@@ -129,3 +129,29 @@ export function retireLesson(data, lesson, today) {
   if (lesson.from < today) lesson.until = today;
   else data.lessons = data.lessons.filter((item) => item !== lesson);
 }
+
+// Breaks are recurring timetable entries. Attendance, reminders and progress
+// continue to use the lesson collection exclusively.
+export function saveImportedBreaks(data, source, breaks, date) {
+  const unique = new Map(breaks.map((b) => [[b.day, b.start, b.end, b.kind].join('/'), b]));
+  const periods = [...unique.values()].sort((a, b) => a.day - b.day || a.start.localeCompare(b.start) || a.end.localeCompare(b.end));
+  const previous = data.breaksByPdf?.[source];
+  if (JSON.stringify(previous?.periods || []) === JSON.stringify(periods)) return false;
+  data.breaksByPdf ??= {};
+  if (periods.length) data.breaksByPdf[source] = { from: previous?.from || date, periods };
+  else delete data.breaksByPdf[source];
+  return true;
+}
+
+export function dayEntries(data, day, lessons, date) {
+  const breaks = new Map();
+  for (const { from, periods } of Object.values(data.breaksByPdf || {})) {
+    if (date && date < from) continue;
+    for (const period of periods) {
+      if (period.day !== day) continue;
+      const key = period.start + '/' + period.end;
+      if (!breaks.has(key) || period.kind !== 'break') breaks.set(key, period);
+    }
+  }
+  return [...lessons, ...breaks.values()].sort((a, b) => a.start.localeCompare(b.start));
+}

@@ -41,12 +41,17 @@ function figureBoxes(operators, viewport, figures) {
         const bounds = [Infinity, Infinity, -Infinity, -Infinity];
         Util.axialAlignedBoundingBox(args[2], matrix, bounds);
         const [left, top, right, bottom] = bounds;
-        if (right > left && bottom > top) boxes.set(id, { left, top, right, bottom, alt: figures.get(id), fields: [] });
+        if (right > left && bottom > top) boxes.set(id, { left, top, right, bottom, alt: figures.get(id), fields: [], boldFields: [] });
         break;
       }
     }
   }
   return [...boxes.values()];
+}
+
+export function boldFont(page, id) {
+  const font = page.commonObjs.has(id) && page.commonObjs.get(id);
+  return Boolean(font && (font.bold || font.black || /bold|black|heavy/i.test(font.name)));
 }
 
 export async function readTaggedGrid(page, fingerprint) {
@@ -67,7 +72,7 @@ export async function readTaggedGrid(page, fingerprint) {
     else if (item.type === 'endMarkedContent') marked.pop();
     else if (item.str?.trim()) {
       const [a, b, , , x, y] = Util.transform(viewport.transform, item.transform);
-      const word = { text: item.str.trim(), x, y, width: item.width, height: item.height, vertical: Math.abs(b) > Math.abs(a) };
+      const word = { text: item.str.trim(), x, y, width: item.width, height: item.height, vertical: Math.abs(b) > Math.abs(a), bold: boldFont(page, item.fontName) };
       words.push(word);
       const id = marked.at(-1);
       if (!byId.has(id)) byId.set(id, []);
@@ -81,7 +86,11 @@ export async function readTaggedGrid(page, fingerprint) {
     const x = first.x + first.width / 2;
     const y = first.y - first.height / 2;
     const card = cards.find((box) => x >= box.left && x < box.right && y >= box.top && y < box.bottom);
-    if (card) card.fields.push(lines.map((line) => line.text).join(' '));
+    if (card) {
+      const text = lines.map((line) => line.text).join(' ');
+      card.fields.push(text);
+      if (lines.every((line) => line.bold)) card.boldFields.push(text);
+    }
   }
   return taggedTimetable(words, cards, fingerprint);
 }

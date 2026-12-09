@@ -75,11 +75,18 @@ function positionedLabels(items, matcher) {
   }));
 }
 
+function boldSubject(items, details) {
+  return items.filter(({ text, bold }) => bold && details.includes(text) && /\p{L}/u.test(text) &&
+    weekdayLabel(text) === undefined && !times(text).length &&
+    !/^(?:room|ruum|klassiruum|moodul)\s*[:#]?\s*\d/i.test(text) && !/[|;]/.test(text))
+    .map((item) => item.text).join(' ');
+}
+
 function makeLesson(day, period, details, items) {
   const clean = details.replace(/^[\s|,;:\-–]+|[\s|,;:\-–]+$/g, '');
   const roomLabel = clean.match(/\b(?:room|ruum|klassiruum)\s*[:#]?\s*(.+)$/i);
   const fields = clean.split(/\s*[|;]\s*|\s{2,}/);
-  const subject = roomLabel ? clean.slice(0, roomLabel.index).replace(/[\s|,;:\-]+$/g, '') : fields[0];
+  const subject = boldSubject(items, clean) || (roomLabel ? clean.slice(0, roomLabel.index).replace(/[\s|,;:\-]+$/g, '') : fields[0]);
   return { day, start: period.start, end: period.end, subject, room: roomLabel?.[1] ?? fields.slice(1).join(' '),
     uncertain: items.some((item) => item.confidence < 65) };
 }
@@ -143,6 +150,8 @@ export function parseTimetablePage(items, previousDay = -1, { centeredDays = tru
   let columns;
   let gridPeriod;
   let previousCells = [];
+  const boldRows = new Set();
+  const rowGrids = new Map();
   let dayUncertain = false;
 
   for (const line of lines) {
@@ -184,7 +193,10 @@ export function parseTimetablePage(items, previousDay = -1, { centeredDays = tru
         const prior = previousCells[i];
         if (prior && !localPeriod) {
           const continuation = makeLesson(prior.day, prior, value, cell);
-          prior.subject = [prior.subject, continuation.subject].filter(Boolean).join(' ');
+          const caption = boldSubject(cell, value);
+          if (caption && !boldRows.has(prior)) prior.subject = caption;
+          else if (caption || !boldRows.has(prior)) prior.subject = [prior.subject, continuation.subject].filter(Boolean).join(' ');
+          if (caption) boldRows.add(prior);
           prior.room = [prior.room, continuation.room].filter(Boolean).join(' ');
           prior.uncertain ||= continuation.uncertain;
           continue;
@@ -194,6 +206,8 @@ export function parseTimetablePage(items, previousDay = -1, { centeredDays = tru
         const row = makeLesson(byDay ? label.day : day, period,
           localPeriod ? withoutLabel(value, localPeriod) : value, [...cell, ...gutter]);
         row.uncertain ||= columns.uncertain || (!byDay && dayUncertain);
+        if (boldSubject(cell, value)) boldRows.add(row);
+        rowGrids.set(row, columns);
         previousCells[i] = row;
         rows.push(row);
       }
@@ -215,7 +229,9 @@ export function parseTimetablePage(items, previousDay = -1, { centeredDays = tru
       rows.push(row);
     }
   }
-  return { rows, day, text };
+  const styledGrids = new Set([...boldRows].map((row) => rowGrids.get(row)));
+  const lightCaptions = new Set(rows.filter((row) => styledGrids.has(rowGrids.get(row)) && !boldRows.has(row)));
+  return { rows, day, text, lightCaptions };
 }
 
 export function lessonKey(row) {

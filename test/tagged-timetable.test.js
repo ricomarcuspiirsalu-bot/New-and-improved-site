@@ -18,7 +18,7 @@ const header = [
 ];
 
 test('maps full lesson boxes to day bands and numbered periods including the grade override', () => {
-  const rows = taggedTimetable(header, [
+  const { rows } = taggedTimetable(header, [
     card(50, 150, 130, 210, 'Maths'), // Tuesday text can appear before the T gutter label.
     card(50, 150, 90, 130, 'Ekjk', 'Eesti keel ja kirjandus EKK-8 201', '201'),
     card(350, 450, 50, 130, 'B1 vene, soome, hispaania ja prantsuse keel'),
@@ -33,12 +33,12 @@ test('maps full lesson boxes to day bands and numbered periods including the gra
     [4, '09:00', '11:30', 'Art', ''],
   ]);
   const otherGroup = header.map((item) => item.text === 'G2-6' ? { ...item, text: 'G3-1' } : item);
-  const [row] = taggedTimetable(otherGroup, [card(350, 450, 50, 130, 'Biology')]);
+  const { rows: [row] } = taggedTimetable(otherGroup, [card(350, 450, 50, 130, 'Biology')]);
   assert.deepEqual([row.start, row.end], ['11:55', '13:05']);
 });
 
 test('presents parallel subjects once and recognises the chosen option on re-import', () => {
-  const [slot] = taggedTimetable(header, [
+  const { rows: [slot] } = taggedTimetable(header, [
     card(50, 250, 50, 90, 'Art', 'Art 301', '301'),
     card(50, 250, 90, 130, 'IT', 'IT 104', '104'),
   ]);
@@ -49,8 +49,19 @@ test('presents parallel subjects once and recognises the chosen option on re-imp
 
 test('a different cropped export leaves missing times for review', () => {
   const words = [...header, word('4', 500, 25), word('13:30 - 1', 500, 40)];
-  const rows = taggedTimetable(words, [card(450, 550, 50, 130, 'Mentortund')], 'different-file');
+  const { rows } = taggedTimetable(words, [card(450, 550, 50, 130, 'Mentortund')], 'different-file');
   assert.equal(rows.length, 1);
   assert.deepEqual([rows[0].start, rows[0].end], ['13:30', '']);
   assert.deepEqual(classifyImport(rows, []).review, rows);
+});
+
+test('a numbered period with a missing clock cannot borrow the adjacent lunch time', () => {
+  const words = [word('1', 100, 25), word('Lunch', 145, 25), word('2', 200, 25),
+    word('12:50–13:15', 143, 40), word('13:30–14:40', 200, 40),
+    word('E', 15, 105, 30), word('T', 15, 185, 30)];
+  const grid = taggedTimetable(words, [card(75, 120, 50, 130, 'Maths')]);
+  assert.deepEqual(grid.rows.map((r) => [r.subject,r.start,r.end]), [['Maths','','']]);
+  assert.deepEqual(grid.breaks.map((b) => [b.kind,b.start,b.end]), [
+    ['lunch','12:50','13:15'], ['lunch','12:50','13:15'],
+  ]);
 });

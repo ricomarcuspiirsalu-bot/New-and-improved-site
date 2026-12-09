@@ -4,13 +4,14 @@ import './styles.css';
 import {
   ArrowDown, ArrowLeft, ArrowRight, Bell, BookOpen, Calendar, CalendarDays, Check, ChevronDown,
   ChevronLeft, ChevronRight, CircleCheck, CircleHelp, Clock3, FileUp, History, LayoutGrid,
-  LockKeyhole, MapPin, Pencil, Plus, Settings, X, CloudRain, Flame, Flower2, Gift, Moon, Sun, createIcons,
+  LockKeyhole, MapPin, Pencil, Plus, Settings, Utensils, X, CloudRain, Flame, Flower2, Gift, Moon, Sun, createIcons,
 } from 'lucide';
 import { drawPins, pinReel, pins } from './lootboxes.js';
+import { breakKind, breakNames } from './timetable-breaks.js';
 import { classifyImport, lessonKey } from './timetable-parser.js';
 import { createPdfViewer } from './pdf-viewer.js';
 import {
-  COLORS, WEEKDAYS, WINDOW_MINUTES, activeLessons, checkIn, dateKey, formatDate, history,
+  COLORS, WEEKDAYS, WINDOW_MINUTES, activeLessons, checkIn, dateKey, dayEntries, formatDate, history, saveImportedBreaks,
   initialState, lessonStatus, lessonTime, lessonsOn, occurrenceKey, overlap, retireLesson,
   shiftDate, validLesson, weekday, weekStart,
 } from './schedule.js';
@@ -18,7 +19,7 @@ import {
 const icons = {
   ArrowDown, ArrowLeft, ArrowRight, Bell, BookOpen, Calendar, CalendarDays, Check, ChevronDown,
   ChevronLeft, ChevronRight, CircleCheck, CircleHelp, Clock3, FileUp, History, LayoutGrid,
-  LockKeyhole, MapPin, Pencil, Plus, Settings, X, CloudRain, Flame, Flower2, Gift, Moon, Sun,
+  LockKeyhole, MapPin, Pencil, Plus, Settings, Utensils, X, CloudRain, Flame, Flower2, Gift, Moon, Sun,
 };
 const storageKey = 'daymark-school-v1';
 const pages = [
@@ -197,14 +198,23 @@ function hero(data, now) {
   </section>`;
 }
 
+function breakRow(period) {
+  return `<div class="lesson-row break-row" data-kind="${period.kind}">
+    <span class="break-icon" aria-hidden="true">${icon(period.kind === 'lunch' ? 'utensils' : 'clock-3', 17)}</span>
+    <div class="lesson-name"><span class="break-name">${breakNames[period.kind]}</span>
+      <span>${timeLabel(period)}</span></div></div>`;
+}
+
 function timeline(data, now) {
   const lessons = lessonsOn(data, selectedDate);
+  const entries = dayEntries(data, weekday(selectedDate), lessons, selectedDate);
   const title = selectedDate === today ? 'Today’s schedule' : `${dateLabel(selectedDate, { weekday: 'long' })}’s schedule`;
   return `<section class="timeline" aria-labelledby="schedule-heading">
     <div class="section-heading"><h2 id="schedule-heading">${title}</h2>
       <span>${lessons.length} ${lessons.length === 1 ? 'lesson' : 'lessons'}</span></div>
     <div class="card lesson-list">
-      ${lessons.length ? lessons.map((lesson) => {
+      ${entries.length ? entries.map((lesson) => {
+        if (lesson.kind) return breakRow(lesson);
         const status = lessonStatus(data, lesson, selectedDate, now);
         return `<div class="lesson-row ${status === 'cancelled' ? 'cancelled-row' : ''}">
           ${subjectIcon(lesson)}
@@ -272,6 +282,7 @@ function todayPage(data, now) {
 function timetablePage(data) {
   const allLessons = activeLessons(data);
   const lessons = allLessons.filter((lesson) => lesson.day === editorDay).sort((a, b) => a.start.localeCompare(b.start));
+  const entries = dayEntries(data, editorDay, lessons);
   const date = shiftDate(today, (editorDay - weekday(today) + 7) % 7);
   return `${header('Timetable', 'Plan your week. Edit lesson details or cancel a single occurrence.',
     `<button class="button outline" data-action="import">${icon('file-up', 18)} Import PDF</button>
@@ -286,7 +297,8 @@ function timetablePage(data) {
         </button>`).join('')}
       </div>
       <div class="editor-heading"><h2>${WEEKDAYS[editorDay]}</h2><span>Weekly schedule</span></div>
-      ${lessons.length ? lessons.map((lesson) => {
+      ${entries.length ? entries.map((lesson) => {
+        if (lesson.kind) return breakRow(lesson);
         const occurrence = lesson.from > date ? shiftDate(date, 7) : date;
         const key = occurrenceKey(occurrence, lesson.id);
         const cancelled = Boolean(data.cancelled[key]);
@@ -498,33 +510,40 @@ function writeLessons(data, rows, existingCount, previous) {
   }
 }
 
-async function importRows(rows, legacyRows) {
+async function importRows({ rows, breaks, legacyRows, source }) {
   const legacyKeys = new Set(legacyRows.map(lessonKey));
   const correctedKeys = new Set(rows.map(lessonKey));
   let batch;
   let replaced;
+  let breaksChanged;
   const saved = await updateState((latest) => {
-    // Only the old automatic importer saved uncertain=false. Editing a lesson
-    // removes that marker, so a student's manual changes are kept.
-    const old = activeLessons(latest.real).filter((lesson) => lesson.uncertain === false &&
-      legacyKeys.has(lessonKey(lesson)) && !correctedKeys.has(lessonKey(lesson)));
+    const old = activeLessons(latest.real).filter((lesson) => {
+      if (correctedKeys.has(lessonKey(lesson)) || (lesson.pdfSource && lesson.pdfSource !== source)) return false;
+      const confirmed = breaks.find((b) => b.day === lesson.day && b.start === lesson.start && b.end === lesson.end);
+      if (confirmed && breakKind(lesson.subject) === confirmed.kind) return true;
+      // Previous plain-text imports had this marker. Manual edits drop it.
+      return (lesson.uncertain === false || lesson.pdfSource === source) && (legacyKeys.has(lessonKey(lesson)) ||
+        (confirmed && confirmed.kind !== 'break'));
+    });
     replaced = old.length;
     for (const lesson of old) retireLesson(latest.real, lesson, today);
     const existing = activeLessons(latest.real);
     batch = classifyImport(rows, existing);
-    if (!replaced && !batch.ready.length && !(batch.duplicates && latest.mode === 'demo')) return false;
-    writeLessons(latest.real, batch.ready, existing.length);
+    breaksChanged = saveImportedBreaks(latest.real, source, breaks, today);
+    if (!breaksChanged && !replaced && !batch.ready.length && !((batch.duplicates || breaks.length) && latest.mode === 'demo')) return false;
+    writeLessons(latest.real, batch.ready.map((row) => ({ ...row, pdfSource: source })), existing.length);
     latest.mode = 'real';
   }, false);
-  if (!saved && (batch.ready.length || replaced)) throw new Error('The timetable could not be saved in this browser.');
+  if (!saved && (batch.ready.length || replaced || breaksChanged)) throw new Error('The timetable could not be saved in this browser.');
   if (saved) {
-    editorDay = batch.ready[0]?.day ?? editorDay;
+    editorDay = batch.ready[0]?.day ?? breaks[0]?.day ?? editorDay;
     render();
   }
   const parts = [];
   if (batch.ready.length) parts.push(batch.ready.length + (batch.ready.length === 1 ? ' lesson imported.' : ' lessons imported.'));
   if (replaced) parts.push(replaced + (replaced === 1 ? ' previous reading corrected.' : ' previous readings corrected.'));
   if (batch.duplicates) parts.push(batch.duplicates + ' already included.');
+  if (breaks.length) parts.push(breaksChanged ? 'Break times saved.' : 'Break times already included.');
   if (batch.review.length) parts.push(batch.review.length + ' to review.');
   return { summary: parts.join(' ') || 'No lesson times were recognised. You can enter lessons from the PDF.', review: batch.review };
 }
