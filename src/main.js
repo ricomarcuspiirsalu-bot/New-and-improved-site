@@ -64,7 +64,10 @@ function updateState(change, redraw = true) {
     if (redraw) render();
     return true;
   };
-  return navigator.locks?.request('daymark-school', operation) ?? Promise.resolve(operation());
+  if (location.protocol !== 'file:' && navigator.locks) {
+    return navigator.locks.request('daymark-school', operation);
+  }
+  return Promise.resolve(operation());
 }
 
 function currentPage() {

@@ -2,7 +2,13 @@
 
 Daymark shows the next lesson, a weekly timetable, and private self-reported check-ins. Made by Robin MK, Rico MP, Henri and Markus AL.
 
-## Run locally
+## Open without installing anything
+
+Download and extract the repository ZIP, then double-click `preview.html` to open Daymark in your browser. The preview includes everything it needs, so you can also copy just that HTML file to another folder and open it offline. In the extracted repository, opening `index.html` directly takes you to the preview.
+
+The browser stores preview data separately from the web version. Keep opening the preview from the same folder to access your saved timetable and check-ins.
+
+## Develop locally
 
 Requires Node.js 20.19+ or 22.12+ on a supported release line.
 
@@ -14,6 +20,8 @@ npm run preview
 ```
 
 Open the URL Vite prints. The production files are in `dist/`.
+
+Run `npm run build:standalone` to regenerate the checked-in `preview.html` after changing the app.
 
 ## First release
 

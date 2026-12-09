@@ -8,6 +8,11 @@
     <title>Daymark · School planner</title>
   </head>
   <body>
+    <script id="open-local-preview">
+      if (location.protocol === 'file:' && /\/index\.html$/i.test(location.pathname)) {
+        location.replace('./preview.html' + location.hash);
+      }
+    </script>
     <div id="app"></div>
     <dialog id="modal" aria-labelledby="modal-title"></dialog>
     <div id="notice" role="status" aria-live="polite"></div>
