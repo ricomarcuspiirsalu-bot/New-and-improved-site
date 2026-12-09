@@ -335,6 +335,8 @@ dialog::backdrop { background: #24183e78; }
 .pdf-heading, .pdf-controls, .pdf-pagination { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; }
 .pdf-heading > div { min-width: 0; }
 .pdf-description, .pdf-message, .pdf-page-number { color: var(--muted); font-size: .86rem; }
+.pdf-class { color: var(--text); font-size: .86rem; margin-top: 4px; }
+.pdf-class-choice { margin-top: 8px; max-width: 20rem; }
 .pdf-description { margin-top: 5px; overflow-wrap: anywhere; }
 .pdf-message:not(:empty) { margin-top: 10px; }
 .pdf-paper { background: #efedf4; padding: 10px; border-radius: 10px; margin: 12px 0; }

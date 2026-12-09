@@ -1,6 +1,7 @@
-import { classifyImport, parseTimetablePage, weekdayLabel } from './timetable-parser.js';
-import { separateBreaks, sharedBreaks } from './timetable-breaks.js';
+import { classifyImport, parseTimetablePage } from './timetable-parser.js';
+import { separateBreaks, sharedBreaks, taggedBreaks } from './timetable-breaks.js';
 import { boldFont, readTaggedGrid } from './pdf-cards.js';
+import { previousReadings, readTextGrid } from './school-header.js';
 import { validLesson } from './schedule.js';
 import { getDocument, GlobalWorkerOptions, OPS, Util } from 'pdfjs-dist';
 import workerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
@@ -34,14 +35,23 @@ async function shouldReadImage(page, words, rows) {
   return fnArray.some((op) => op === OPS.paintImageXObject || op === OPS.paintInlineImageXObject);
 }
 
+function readPlainPage(words, day, previousClass) {
+  const { header, columns, body, days, top } = readTextGrid(words, previousClass);
+  const plain = parseTimetablePage(body, !header.schoolClass || header.schoolClass === previousClass ? day : -1, { periodColumns: columns });
+  const breaks = columns ? taggedBreaks(words, days, top, header.periods, plain.rows, header) :
+    sharedBreaks(words, days, top, header);
+  const lastClockY = columns && Math.max(...header.clocks.map((f) => f.y));
+  const text = columns ? [...header.fields.filter((f) => f.y <= lastClockY).map((f) => f.text), plain.text].join('\n') : plain.text;
+  return { ...plain, ...separateBreaks(plain.rows, breaks, plain.lightCaptions),
+    text, schoolClass: header.schoolClass, previous: previousReadings(plain.rows, header.periods) };
+}
+
 export async function readTimetable(pdf, progress) {
   if (pdf.numPages > 30) throw new Error('For automatic import, choose a timetable with 30 pages or fewer.');
-  const rows = [];
-  const text = [];
-  const legacyRows = [];
-  const breaks = [];
+  const schedules = new Map();
   let day = -1;
   let reader;
+  let schoolClass;
   try {
     for (let number = 1; number <= pdf.numPages; number++) {
       progress('Reading page ' + number + ' of ' + pdf.numPages + '…');
@@ -52,9 +62,9 @@ export async function readTimetable(pdf, progress) {
         const original = itemsWithText.map((item) => ({
           text: item.str.trim(), x: item.transform[4], y: -item.transform[5], width: item.width, height: item.height,
         }));
-        const grid = await readTaggedGrid(page, pdf.fingerprints[0]);
+        const grid = await readTaggedGrid(page, pdf.fingerprints[0], schoolClass);
         const old = parseTimetablePage(original, day, { centeredDays: !grid });
-        legacyRows.push(...old.rows);
+        const legacyRows = old.rows;
         let parsed = grid;
         let pageText = old.text;
         if (!parsed) {
@@ -65,33 +75,44 @@ export async function readTimetable(pdf, progress) {
             return { text: item.str.trim(), x, y, width: item.width, height: item.height,
               vertical: Math.abs(b) > Math.abs(a), bold: boldFont(page, item.fontName) };
           });
-          const horizontal = words.filter((w) => !w.vertical);
-          const markers = horizontal.filter((w) => weekdayLabel(w.text) !== undefined);
-          const bands = markers.length ? sharedBreaks(words, markers.map((w) => weekdayLabel(w.text)), Math.min(...markers.map((w) => w.y))) : [];
-          let plain = parseTimetablePage(horizontal, day);
-          if (await shouldReadImage(page, horizontal, plain.rows)) {
+          let plain = readPlainPage(words, day, schoolClass);
+          if (await shouldReadImage(page, words, plain.rows)) {
             progress('Reading the image on page ' + number + ' of ' + pdf.numPages + '…');
             const { createScanReader } = await import('./scan-reader.js');
             reader ??= await createScanReader();
-            const scanned = parseTimetablePage(await reader.read(page), day);
+            const scan = await reader.read(page);
+            const scanned = readPlainPage(scan, day, plain.schoolClass);
             if (scanned.rows.length || !plain.text) {
-              legacyRows.push(...scanned.rows);
+              legacyRows.push(...parseTimetablePage(scan, day).rows);
               plain = scanned;
             }
           }
-          parsed = separateBreaks(plain.rows, bands, plain.lightCaptions);
+          parsed = plain;
           pageText = plain.text || pageText;
           day = plain.day;
         } else day = grid.rows.at(-1)?.day ?? day;
-        rows.push(...parsed.rows);
-        breaks.push(...parsed.breaks);
-        if (rows.length > 150) throw new Error('Choose a smaller section with up to 150 lesson rows.');
-        text.push(pageText);
+        schoolClass = parsed.schoolClass;
+        if (!schedules.has(schoolClass)) {
+          schedules.set(schoolClass, { schoolClass, rows: [], breaks: [], legacyRows: [], previous: [], pages: [] });
+        }
+        const schedule = schedules.get(schoolClass);
+        schedule.rows.push(...parsed.rows);
+        schedule.breaks.push(...parsed.breaks);
+        schedule.legacyRows.push(...legacyRows);
+        schedule.previous.push(...parsed.previous);
+        schedule.pages.push(pageText);
+        if (schedule.rows.length > 150) throw new Error('Choose a smaller section with up to 150 lesson rows.');
       } finally {
         page.cleanup();
       }
     }
-    return { rows, breaks, source: pdf.fingerprints[0], legacyRows: classifyImport(legacyRows, []).ready, text: text.join('\n\n') };
+    const populated = [...schedules.values()].filter((s) => s.rows.length || s.breaks.length);
+    const imports = populated.length ? populated : [...schedules.values()];
+    return imports.map(({ schoolClass, rows, breaks, legacyRows, previous, pages }) => ({
+      schoolClass, rows, breaks, text: pages.join('\n\n'), legacyRows: [...classifyImport(legacyRows, []).ready, ...previous],
+      source: imports.length > 1 ? pdf.fingerprints[0] + '/' + (schoolClass || 'unlabelled') : pdf.fingerprints[0],
+      documentId: pdf.fingerprints[0],
+    }));
   } finally {
     if (reader) await reader.close();
   }

@@ -420,7 +420,7 @@ function render(now = new Date()) {
     </div>${navigation(page, true)}`;
   app.querySelectorAll('.history-entry').forEach((item, index) => { item.open = Boolean(openHistory[index]); });
   if (page === 'timetable') {
-    pdfViewer ??= createPdfViewer(importRows, (review) => {
+    pdfViewer ??= createPdfViewer(importRows, (id) => state.real.pdfClasses?.[id], (review) => {
       pdfReview = { ...review, rows: [...review.rows] };
       reviewImport();
     });
@@ -510,12 +510,13 @@ function writeLessons(data, rows, existingCount, previous) {
   }
 }
 
-async function importRows({ rows, breaks, legacyRows, source }) {
+async function importRows({ rows, breaks, legacyRows, source, documentId, schoolClass }) {
   const legacyKeys = new Set(legacyRows.map(lessonKey));
   const correctedKeys = new Set(rows.map(lessonKey));
   let batch;
   let replaced;
   let breaksChanged;
+  let classChanged;
   const saved = await updateState((latest) => {
     const old = activeLessons(latest.real).filter((lesson) => {
       if (correctedKeys.has(lessonKey(lesson)) || (lesson.pdfSource && lesson.pdfSource !== source)) return false;
@@ -530,11 +531,16 @@ async function importRows({ rows, breaks, legacyRows, source }) {
     const existing = activeLessons(latest.real);
     batch = classifyImport(rows, existing);
     breaksChanged = saveImportedBreaks(latest.real, source, breaks, today);
-    if (!breaksChanged && !replaced && !batch.ready.length && !((batch.duplicates || breaks.length) && latest.mode === 'demo')) return false;
+    classChanged = Boolean(schoolClass && latest.real.pdfClasses?.[documentId] !== schoolClass);
+    if (classChanged) {
+      latest.real.pdfClasses ??= {};
+      latest.real.pdfClasses[documentId] = schoolClass;
+    }
+    if (!classChanged && !breaksChanged && !replaced && !batch.ready.length && !((batch.duplicates || breaks.length) && latest.mode === 'demo')) return false;
     writeLessons(latest.real, batch.ready.map((row) => ({ ...row, pdfSource: source })), existing.length);
-    latest.mode = 'real';
+    if (batch.ready.length || batch.duplicates || breaks.length || replaced) latest.mode = 'real';
   }, false);
-  if (!saved && (batch.ready.length || replaced || breaksChanged)) throw new Error('The timetable could not be saved in this browser.');
+  if (!saved && (batch.ready.length || replaced || breaksChanged || classChanged)) throw new Error('The timetable could not be saved in this browser.');
   if (saved) {
     editorDay = batch.ready[0]?.day ?? breaks[0]?.day ?? editorDay;
     render();

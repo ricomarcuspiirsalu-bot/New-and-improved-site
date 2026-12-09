@@ -1,4 +1,5 @@
 import { times } from './timetable-parser.js';
+import { readSchoolHeader } from './school-header.js';
 import { validLesson } from './schedule.js';
 
 export const breakNames = { lunch: 'Lunch', activity: 'Study and outdoor time', break: 'Break' };
@@ -12,10 +13,16 @@ export function breakKind(label) {
 
 function breakClauses(text, grade, clock) {
   let applies = true;
+  const sharedYears = [];
   const result = [];
   for (const clause of text.split(/\s*\/\s*|[,;]|\.\s+(?=[\p{L}])/u)) {
     const group = clause.match(/^\s*(G\d+)\b/i);
-    if (group) applies = group[1].toUpperCase() === grade;
+    if (group) {
+      sharedYears.push(group[1].toUpperCase());
+      if (clause.trim().toUpperCase() === group[1].toUpperCase()) continue;
+      applies = sharedYears.includes(grade);
+      sharedYears.length = 0;
+    }
     if (!applies) continue;
     const range = times(clause)[0];
     const label = (range ? clause.slice(0, range.index) : clause).replace(/\s+(?:kell|at)\s*$/i, '');
@@ -30,10 +37,9 @@ function breakClauses(text, grade, clock) {
 
 // The tall shared columns print each grade's instructions vertically. A note
 // can override the default time in the header or split it into two activities.
-export function sharedBreaks(words, days, headerBottom) {
-  const header = words.filter((w) => !w.vertical && w.y < headerBottom);
-  const grade = header.map((w) => w.text.match(/^(G\d+)(?:[-–]\d+)?$/i)?.[1]?.toUpperCase()).find(Boolean);
-  const clocks = header.filter((w) => /^\d{1,2}[:.]\d{2}/.test(w.text));
+export function sharedBreaks(words, days, headerBottom, header = readSchoolHeader(words, headerBottom)) {
+  const grade = header.schoolClass?.slice(0, 2);
+  const clocks = header.clocks;
   const vertical = words.filter((w) => w.vertical);
   const center = (w) => w.vertical ? w.x : w.x + w.width / 2;
   const periods = [];
@@ -43,7 +49,7 @@ export function sharedBreaks(words, days, headerBottom) {
     const radius = others.length ? Math.min(...others) / 2 : clock.width;
     const nearby = (w) => Math.abs(center(w) - x) < radius;
     const notes = vertical.filter(nearby);
-    const labels = notes.length ? notes : header.filter((w) => w.y < clock.y && nearby(w));
+    const labels = notes.length ? notes : header.fields.filter((w) => w.y < clock.y && nearby(w));
     for (const label of labels) periods.push(...breakClauses(label.text, grade, times(clock.text)[0]));
   }
   // An explicit range is readable even when its column header was cropped.
@@ -59,8 +65,8 @@ export function sharedBreaks(words, days, headerBottom) {
   return result;
 }
 
-export function taggedBreaks(words, days, headerBottom, periods, lessons) {
-  const breaks = sharedBreaks(words, days, headerBottom);
+export function taggedBreaks(words, days, headerBottom, periods, lessons, header) {
+  const breaks = sharedBreaks(words, days, headerBottom, header);
   for (const day of new Set(days)) {
     const daily = lessons.filter((r) => r.day === day);
     for (let i = 1; i < periods.length; i++) {

@@ -70,3 +70,11 @@ test('keeps light staff-only cells for review in a grid that uses bold lesson na
   assert.equal(rows[0].uncertain, false);
   assert.equal(rows[1].uncertain, true);
 });
+
+test('both years named on a shared break use its printed time', () => {
+  for (const title of ['G1-4','G3-2','G2-6']) {
+    const words = [word(title,140,10), word('11:30–11:55',100,30), word('G1 / G3 lõuna',104,24)];
+    const breaks = sharedBreaks(words,[0],50);
+    assert.deepEqual(breaks, title === 'G2-6' ? [] : [{day:0,kind:'lunch',start:'11:30',end:'11:55'}]);
+  }
+});

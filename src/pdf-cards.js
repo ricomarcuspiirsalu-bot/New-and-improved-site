@@ -54,7 +54,7 @@ export function boldFont(page, id) {
   return Boolean(font && (font.bold || font.black || /bold|black|heavy/i.test(font.name)));
 }
 
-export async function readTaggedGrid(page, fingerprint) {
+export async function readTaggedGrid(page, fingerprint, previousClass) {
   const fields = [];
   const figures = new Map();
   collectLayout(await page.getStructTree(), fields, figures);
@@ -92,5 +92,5 @@ export async function readTaggedGrid(page, fingerprint) {
       if (lines.every((line) => line.bold)) card.boldFields.push(text);
     }
   }
-  return taggedTimetable(words, cards, fingerprint);
+  return taggedTimetable(words, cards, fingerprint, previousClass);
 }

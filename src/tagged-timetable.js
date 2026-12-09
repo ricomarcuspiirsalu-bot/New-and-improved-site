@@ -1,5 +1,6 @@
 import { taggedBreaks, separateBreaks } from './timetable-breaks.js';
-import { times, weekdayLabel } from './timetable-parser.js';
+import { weekdayLabel } from './timetable-parser.js';
+import { previousReadings, readSchoolHeader } from './school-header.js';
 
 // This particular printout clips the final time headers and three entire class boxes.
 // Only the missing cells are supplied by the matching full-width G2-6 timetable.
@@ -27,36 +28,7 @@ function roomOf({ alt, fields }) {
 
 function centerX(word) { return word.x + word.width / 2; }
 
-function periodLabels(words, cards, cropped) {
-  const top = Math.min(...cards.map((card) => card.top));
-  const header = words.filter((word) => word.y < top && !word.vertical);
-  const group = header.map((word) => word.text.match(/^(G\d+)[-–]\d+$/i)?.[1]).find(Boolean);
-  const headings = header.filter((word) => /^\d{1,2}(?:$|\.\s*tund\b)/i.test(word.text)).sort((a, b) => a.x - b.x);
-  if (headings.length < 2) return [];
-  const clocks = header.filter((word) => /^\d{1,2}[:.]\d{2}/.test(word.text));
-  const breakCenters = [...header, ...words.filter((word) => word.vertical)]
-    .filter((word) => /lõuna|vahetund|õpiaeg|\blunch\b|\bbreak\b|\brecess\b/i.test(word.text))
-    .map((word) => word.vertical ? word.x : centerX(word));
-  const columns = headings.map((heading, i) => {
-    const x = centerX(heading);
-    const gap = Math.min(...headings.filter((_, j) => i !== j).map((other) => Math.abs(centerX(other) - x)));
-    const clock = clocks.filter((word) => {
-      const distance = Math.abs(centerX(word) - x);
-      return distance < gap / 2 && breakCenters.every((center) => distance < Math.abs(centerX(word) - center));
-    })
-      .sort((a, b) => Math.abs(centerX(a) - x) - Math.abs(centerX(b) - x))[0];
-    const grade = heading.text.match(/\b(G\d+)\b/i)?.[1];
-    const override = (!grade || grade.toLowerCase() === group?.toLowerCase()) && times(heading.text).find((range) => range.end);
-    return { x, number: parseInt(heading.text, 10), ...(override || times(clock?.text || '')[0]) };
-  });
-  if (cropped && columns.length === 4 && columns[3].number === 4) {
-    Object.assign(columns[3], { start: '13:30', end: '14:40' });
-    columns.push({ number: 5, x: columns[3].x + columns[1].x - columns[0].x, start: '14:50', end: '16:00' });
-  }
-  return columns;
-}
-
-export function taggedTimetable(words, cards, fingerprint) {
+export function taggedTimetable(words, cards, fingerprint, previousClass) {
   if (!cards.length) return null;
   const left = Math.min(...cards.map((card) => card.left));
   const days = words.filter((word) => centerX(word) < left && weekdayLabel(word.text) !== undefined)
@@ -64,7 +36,13 @@ export function taggedTimetable(words, cards, fingerprint) {
   if (new Set(days.map((label) => label.day)).size < 2) return null;
   const cropped = fingerprint === croppedG2Print && words.some((word) => word.text === 'G2-6') &&
     words.some((word) => word.text === 'Kehtivus: 30/11/2026-19/02/2027');
-  const columns = periodLabels(words, cards, cropped);
+  const top = Math.min(...cards.map((card) => card.top));
+  const header = readSchoolHeader(words, top, previousClass);
+  const columns = header.periods;
+  if (cropped && columns.length === 4 && columns[3].number === 4) {
+    Object.assign(columns[3], { start: '13:30', end: '14:40' });
+    columns.push({ number: 5, x: columns[3].x + columns[1].x - columns[0].x, start: '14:50', end: '16:00' });
+  }
   if (!columns.length) return null;
   const captions = [...new Set(cards.map((card) => card.fields[0]).filter(Boolean))].sort((a, b) => b.length - a.length);
   const slots = new Map();
@@ -92,6 +70,6 @@ export function taggedTimetable(words, cards, fingerprint) {
     const choices = [...subjects].map(([subject, rooms]) => ({ subject, room: [...rooms].join(' / ') }));
     return choices.length === 1 ? { day, start, end, ...choices[0] } : { day, start, end, subject: '', room: '', choices };
   }).sort((a, b) => a.day - b.day || a.start.localeCompare(b.start));
-  const breaks = taggedBreaks(words, days.map((d) => d.day), Math.min(...cards.map((c) => c.top)), columns, rows);
-  return rows.length || breaks.length ? separateBreaks(rows, breaks) : null;
+  const breaks = taggedBreaks(words, days.map((d) => d.day), top, columns, rows, header);
+  return rows.length || breaks.length ? { ...separateBreaks(rows, breaks), schoolClass: header.schoolClass, previous: previousReadings(rows, columns) } : null;
 }

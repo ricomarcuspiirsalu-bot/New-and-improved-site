@@ -33,15 +33,16 @@ async function renderPage(pdf, number) {
   return canvas;
 }
 
-export function createPdfViewer(importRows, showReview) {
+export function createPdfViewer(importRows, savedClass, showReview) {
   const section = document.createElement('section');
   section.className = 'card pdf-reference';
   section.setAttribute('aria-labelledby', 'pdf-reference-heading');
   section.innerHTML = `<div class="pdf-heading"><div><h2 id="pdf-reference-heading">PDF viewer</h2>
-    <p class="pdf-description">Add a timetable PDF to import lessons and view its pages.</p></div>
+    <p class="pdf-description">Add a timetable PDF to import lessons and view its pages.</p><p class="pdf-class" hidden></p></div>
     <button class="button outline choose-pdf" type="button">Add PDF</button>
     <input type="file" accept=".pdf,application/pdf" aria-label="PDF to display" hidden></div>
     <p class="pdf-message" role="status"></p><p class="pdf-import-status" role="status"></p>
+    <div class="pdf-class-choice" hidden><label class="field">Timetable class<select></select></label></div>
     <button class="button compact outline review-pdf" type="button" hidden>Review lessons</button><div class="pdf-paper" hidden></div>
     <div class="pdf-controls" hidden><div class="pdf-pagination">
     <button class="button compact outline prev" type="button">Previous</button>
@@ -57,11 +58,13 @@ export function createPdfViewer(importRows, showReview) {
   let pdf;
   let pageNumber = 0;
   let review;
+  let schedules = [];
   let busy = false;
   let queue = Promise.resolve();
 
   function controls() {
     find('.choose-pdf').disabled = busy;
+    find('.pdf-class-choice select').disabled = busy;
     find('.prev').disabled = busy || pageNumber <= 1;
     find('.next').disabled = busy || pageNumber >= (pdf?.numPages ?? 0);
     find('.remove').disabled = busy;
@@ -103,6 +106,8 @@ export function createPdfViewer(importRows, showReview) {
       pageNumber = 1;
       paper.replaceChildren(canvas);
       find('.pdf-description').textContent = file.name;
+      resetClassChoice();
+      showClass(savedClass(next.fingerprints[0]));
       find('.pdf-import-status').textContent = '';
       clearReview();
       controls();
@@ -122,22 +127,59 @@ export function createPdfViewer(importRows, showReview) {
     review = null;
     find('.review-pdf').hidden = true;
   }
+  function classLabel(schoolClass) {
+    return schoolClass + ' · Grade ' + (9 + Number(schoolClass[1]));
+  }
+
+  function showClass(schoolClass) {
+    const label = find('.pdf-class');
+    label.textContent = schoolClass ? classLabel(schoolClass) : '';
+    label.hidden = !schoolClass;
+  }
+
+  function resetClassChoice() {
+    schedules = [];
+    find('.pdf-class-choice').hidden = true;
+    find('.pdf-class-choice select').replaceChildren();
+  }
+
+  async function importClass(schedule) {
+    const result = await importRows(schedule);
+    showClass(schedule.schoolClass);
+    find('.pdf-import-status').textContent = result.summary;
+    if (result.review.length || (!schedule.rows.length && !schedule.breaks.length)) {
+      review = { rows: result.review, text: schedule.text };
+      find('.review-pdf').hidden = false;
+    }
+    resetClassChoice();
+  }
+
   async function importDocument() {
     const status = find('.pdf-import-status');
     clearReview();
+    resetClassChoice();
     try {
       const { readTimetable } = await import('./pdf.js');
-      const parsed = await readTimetable(pdf, (text) => { status.textContent = text; });
-      const result = await importRows(parsed);
-      status.textContent = result.summary;
-      if (result.review.length || (!parsed.rows.length && !parsed.breaks.length)) {
-        review = { rows: result.review, text: parsed.text };
-        find('.review-pdf').hidden = false;
+      schedules = await readTimetable(pdf, (text) => { status.textContent = text; });
+      if (schedules.length === 1) {
+        await importClass(schedules[0]);
+      } else {
+        const select = find('.pdf-class-choice select');
+        const placeholder = new Option('Choose your class', '', true, true);
+        placeholder.disabled = true;
+        select.replaceChildren(placeholder, ...schedules.map((s, i) =>
+          new Option(s.schoolClass ? classLabel(s.schoolClass) : 'Pages without a class title', String(i))));
+        find('.pdf-class-choice').hidden = false;
+        status.textContent = 'This PDF contains several timetables. Choose the class to import.';
       }
     } catch (error) {
       status.textContent = 'Automatic import could not finish. ' + (error.message || 'Try reading the PDF again.');
     }
   }
+  find('.pdf-class-choice select').onchange = (event) => {
+    const selected = schedules[Number(event.target.value)];
+    if (selected) run(() => importClass(selected));
+  };
   find('.review-pdf').onclick = () => showReview(review);
   find('.reread').onclick = () => run(importDocument);
 
@@ -172,6 +214,8 @@ export function createPdfViewer(importRows, showReview) {
     paper.replaceChildren();
     find('.pdf-description').textContent = 'Add a timetable PDF to import lessons and view its pages.';
     message.textContent = status;
+    resetClassChoice();
+    showClass(null);
     clearReview();
     find('.pdf-import-status').textContent = '';
   });

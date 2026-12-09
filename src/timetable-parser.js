@@ -96,9 +96,9 @@ function withoutLabel(text, label) {
 }
 
 // Grid cells use PDF/OCR coordinates, so a blank cell never shifts later subjects to the left.
-function gridCells(items, columns) {
+function gridCells(items, columns, gutterX) {
   const cells = columns.map(() => []);
-  const firstBoundary = columns[0].x - (columns[1].x - columns[0].x) / 2;
+  const firstBoundary = gutterX ?? columns[0].x - (columns[1].x - columns[0].x) / 2;
   for (const item of items) {
     const center = item.x + item.width / 2;
     if (center < firstBoundary) continue;
@@ -110,12 +110,12 @@ function gridCells(items, columns) {
 
 // Some grids centre the weekday in a tall row of wrapped subjects. Move its
 // marker to the first line in that row before assembling the cell text.
-function alignCenteredWeekdays(lines) {
-  const headers = lines.map((line, at) => ({ at, labels: positionedLabels(line, times).filter((label) => label.end) }))
+function alignCenteredWeekdays(lines, periodColumns, gutterX) {
+  const headers = periodColumns ? [{ at: -1, labels: periodColumns }] : lines.map((line, at) => ({ at, labels: positionedLabels(line, times).filter((label) => label.end) }))
     .filter(({ labels }) => labels.length >= 2);
   for (const [i, header] of headers.entries()) {
     const { labels, at } = header;
-    const gutter = labels[0].x - (labels[1].x - labels[0].x) / 2;
+    const gutter = gutterX ?? labels[0].x - (labels[1].x - labels[0].x) / 2;
     const body = lines.slice(at + 1, headers[i + 1]?.at);
     const anchors = body.flatMap((line) => {
       const item = line.find((word) => word.x + word.width / 2 < gutter && weekdayLabel(word.text) !== undefined);
@@ -141,13 +141,15 @@ function alignCenteredWeekdays(lines) {
   return lines.filter((line) => line.length);
 }
 
-export function parseTimetablePage(items, previousDay = -1, { centeredDays = true } = {}) {
+export function parseTimetablePage(items, previousDay = -1, { centeredDays = true, periodColumns } = {}) {
   const original = linesOf(items);
   const text = original.map(lineText).join('\n');
-  const lines = centeredDays ? alignCenteredWeekdays(original) : original;
+  const gutterX = periodColumns && Math.max(periodColumns[0].x - (periodColumns[1].x - periodColumns[0].x) / 2,
+    ...items.filter((w) => w.x + w.width < periodColumns[0].x && weekdayLabel(w.text) !== undefined).map((w) => w.x + w.width + 1));
+  const lines = centeredDays ? alignCenteredWeekdays(original, periodColumns, gutterX) : original;
   const rows = [];
   let day = previousDay;
-  let columns;
+  let columns = periodColumns && { by: 'period', labels: periodColumns };
   let gridPeriod;
   let previousCells = [];
   const boldRows = new Set();
@@ -160,13 +162,13 @@ export function parseTimetablePage(items, previousDay = -1, { centeredDays = tru
     const days = dayLabels(text);
     const dayHeaders = positionedLabels(line, dayLabels);
     const timeHeaders = positionedLabels(line, times).filter((period) => period.end);
-    if (dayHeaders.length >= 2 && !periods.length) {
+    if (!periodColumns && dayHeaders.length >= 2 && !periods.length) {
       columns = { by: 'day', labels: dayHeaders, uncertain: line.some((item) => item.confidence < 65) };
       previousCells = [];
       gridPeriod = undefined;
       continue;
     }
-    if (timeHeaders.length >= 2 && !days.length) {
+    if (!periodColumns && timeHeaders.length >= 2 && !days.length) {
       columns = { by: 'period', labels: timeHeaders, uncertain: line.some((item) => item.confidence < 65) };
       previousCells = [];
       day = -1;
@@ -174,7 +176,7 @@ export function parseTimetablePage(items, previousDay = -1, { centeredDays = tru
     }
     if (columns) {
       const byDay = columns.by === 'day';
-      const cells = gridCells(line, columns.labels);
+      const cells = gridCells(line, columns.labels, gutterX);
       const gutter = line.filter((item) => !cells.some((cell) => cell.includes(item)));
       const gutterText = lineText(gutter);
       const rowDay = dayLabels(gutterText)[0];
@@ -187,6 +189,7 @@ export function parseTimetablePage(items, previousDay = -1, { centeredDays = tru
       if (byDay ? rowTime : rowDay) previousCells = [];
       for (const [i, cell] of cells.entries()) {
         const label = columns.labels[i];
+        if (label.skip) continue;
         const value = lineText(cell).trim();
         if (!value || /^[-–—]+$/.test(value)) continue;
         const localPeriod = times(value)[0];
@@ -205,7 +208,7 @@ export function parseTimetablePage(items, previousDay = -1, { centeredDays = tru
         if (!period) continue;
         const row = makeLesson(byDay ? label.day : day, period,
           localPeriod ? withoutLabel(value, localPeriod) : value, [...cell, ...gutter]);
-        row.uncertain ||= columns.uncertain || (!byDay && dayUncertain);
+        row.uncertain ||= Boolean(label.uncertain || columns.uncertain || (!byDay && dayUncertain));
         if (boldSubject(cell, value)) boldRows.add(row);
         rowGrids.set(row, columns);
         previousCells[i] = row;
