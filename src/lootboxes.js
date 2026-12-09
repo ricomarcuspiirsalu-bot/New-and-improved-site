@@ -30,3 +30,19 @@ export function drawPins() {
   } while (value[0] >= limit);
   return pinsForTicket(value[0] % TICKETS);
 }
+
+// The strip is presentation only. The award is already drawn before any cards are arranged.
+export function pinReel(winner, spin = false) {
+  const centre = 8;
+  const index = pins.indexOf(winner);
+  const resting = Array.from({ length: centre * 2 + 1 },
+    (_, i) => pins[(index + i - centre + pins.length * 2) % pins.length]);
+  const lead = [];
+  if (spin) {
+    for (let pass = 0; pass < 5; pass++) {
+      const bag = [...pins];
+      while (bag.length) lead.push(bag.splice(Math.floor(Math.random() * bag.length), 1)[0]);
+    }
+  }
+  return { cards: [...lead, ...resting], stop: lead.length + centre };
+}

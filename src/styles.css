@@ -302,18 +302,15 @@ dialog::backdrop { background: #24183e78; }
   *, *::before, *::after { transition: none !important; scroll-behavior: auto !important; }
 }
 
-.box-stage { display: grid; grid-template-columns: minmax(200px, .9fr) 1.15fr; align-items: stretch; margin-bottom: 25px; overflow: hidden; }
-.box-display { min-height: 215px; display: flex; align-items: center; justify-content: center; gap: 14px; background-color: #ede8f8; background-image: radial-gradient(#bcb0d8 1px, transparent 1px); background-size: 15px 15px; }
-.box-info { padding: clamp(20px, 3vw, 36px); align-self: center; }
+.box-stage { margin-bottom: 25px; overflow: hidden; }
+.box-display { min-width: 0; display: grid; gap: 5px; background: #2f254d; padding-block: 13px; }
+.box-info { padding: clamp(18px, 2.4vw, 29px); }
 .box-caption, .pin-tier { font-size: .73rem; font-weight: 800; letter-spacing: .07em; text-transform: uppercase; }
 .box-caption { color: var(--muted); margin: 0 0 7px; }
 .box-info h2 { font-size: clamp(1.65rem, 3vw, 2.45rem); }
 .box-info button { margin-top: 16px; }
 .box-count, .odds-note { font-size: .82rem; color: var(--muted); }
 .box-count { margin-top: 7px; }
-.pin-parcel { position: relative; width: 122px; height: 96px; border-radius: 6px; background: linear-gradient(90deg, transparent 41%, #a180ed 41% 57%, transparent 57%), #6042b3; box-shadow: inset 0 10px 0 #442a8a, 6px 12px 0 #cfc4e7; transform: rotate(-8deg); display: grid; place-items: center; }
-.pin-parcel::before { content: ''; position: absolute; top: -12px; inset-inline: -5px; height: 22px; background: linear-gradient(90deg, transparent 41%, #b39af8 41% 57%, transparent 57%), #7858c7; border-radius: 5px; }
-.pin-parcel span { display: grid; place-items: center; width: 50px; height: 50px; border-radius: 50%; color: #663d97; background: #ffe5b1; border: 3px double #b88240; transform: rotate(8deg); }
 .tier-gold { --metal: #b78311; --enamel: #ffdd73; --tint: #fff4cf; --ink: #74500b; }
 .tier-red { --metal: #b83e49; --enamel: #ff999a; --tint: #ffe6e4; --ink: #902732; }
 .tier-pink { --metal: #ba538e; --enamel: #ffc0e4; --tint: #ffebf5; --ink: #8d325f; }
@@ -321,8 +318,6 @@ dialog::backdrop { background: #24183e78; }
 .tier-blue { --metal: #467bb4; --enamel: #a7d2fa; --tint: #e6f3ff; --ink: #27598b; }
 .pin-art { width: 58px; height: 58px; display: inline-grid; place-items: center; border-radius: 43% 46% 41% 45%; border: 3px solid var(--metal); color: var(--ink); background: linear-gradient(145deg, #fff9, transparent 57%), var(--enamel); box-shadow: inset 0 0 0 2px #fff9, 0 4px 0 var(--metal), 3px 7px 8px #392b4626; transform: rotate(-7deg); }
 .pin-art svg { width: 55%; height: 55%; stroke-width: 2; }
-.box-display .pin-art { width: clamp(62px, 8vw, 104px); height: auto; aspect-ratio: 1; }
-.box-display .pin-art + .pin-art { transform: rotate(8deg); }
 .result-tiers { display: flex; gap: 5px; margin-top: 7px; }
 .result-tiers span { padding: 3px 8px; border-radius: 12px; background: var(--tint); color: var(--ink); font-size: .73rem; font-weight: 750; }
 .pin-collection { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(150px, 100%), 1fr)); gap: 10px; }
@@ -346,41 +341,27 @@ dialog::backdrop { background: #24183e78; }
   .mobile-nav { grid-template-columns: repeat(5, minmax(0, 1fr)); }
 }
 @media (max-width: 525px) {
-  .box-stage { grid-template-columns: minmax(0, 1fr); }
-  .box-display { min-height: 145px; }
   .pin-collection { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 
-.box-display { position: relative; overflow: hidden; isolation: isolate; }
-.box-prizes { display: flex; justify-content: center; align-items: center; gap: 14px; position: absolute; inset: 0; animation: pin-unbox 1.65s both; }
-.box-stage[aria-busy="true"] .pin-parcel { animation: parcel-unbox 1.65s both; }
-.box-stage[aria-busy="true"] .pin-parcel::before { transform-origin: 12% 100%; animation: lid-unbox 1.65s both; }
-.box-stage[aria-busy="true"] .box-display::before { content: ''; position: absolute; width: 235px; aspect-ratio: 1; background: repeating-conic-gradient(from 6deg, transparent 0deg 21deg, #fff8 22deg 27deg, transparent 28deg 45deg); mask-image: radial-gradient(circle, #000 20%, transparent 70%); animation: unbox-rays 1.65s both; }
-@keyframes parcel-unbox {
-  0%, 12% { transform: rotate(-8deg); }
-  21%, 37% { transform: translateX(4px) rotate(4deg); }
-  29%, 44% { transform: translateX(-4px) rotate(-13deg); }
-  51% { transform: scale(1.05, .91) rotate(-4deg); opacity: 1; }
-  72%, 100% { transform: translateY(80px) scale(.85); opacity: 0; }
-}
-@keyframes lid-unbox {
-  0%, 44% { transform: none; }
-  67%, 100% { transform: translate(-16px, -100px) rotate(-40deg); }
-}
-@keyframes pin-unbox {
-  0%, 48% { transform: translateY(12px) scale(.14); opacity: 0; }
-  70% { transform: translateY(-14px) scale(1.12); opacity: 1; }
-  86% { transform: translateY(3px) scale(.98); }
-  100% { transform: none; opacity: 1; }
-}
-@keyframes unbox-rays {
-  0%, 45% { opacity: 0; transform: scale(.3); }
-  70% { opacity: 1; }
-  100% { opacity: 0; transform: rotate(20deg) scale(1.6); }
+.reel-window { --card: clamp(86px, 9.5vw, 120px); --gap: 7px; --pitch: calc(var(--card) + var(--gap)); position: relative; overflow: hidden; height: 139px; }
+.reel-track { display: flex; gap: var(--gap); width: max-content; position: absolute; left: 50%; top: 8px; transform: translateX(calc(-.5 * var(--card) - var(--winning-slot) * var(--pitch))); }
+.reel-card { display: grid; justify-items: center; align-content: center; width: var(--card); height: 123px; border-radius: 9px; color: var(--ink); background: linear-gradient(155deg, white, var(--tint) 75%); border-bottom: 5px solid var(--metal); }
+.reel-card strong { font-size: .79rem; margin-top: 8px; }
+.reel-card small { font-size: .68rem; }
+.reel-card .pin-art { width: 49px; height: 49px; }
+.reel-marker { position: absolute; inset: 0 auto 0 50%; width: 18px; transform: translateX(-50%); pointer-events: none; }
+.reel-marker::before, .reel-marker::after { content: ''; position: absolute; width: 100%; height: 12px; background: #ffe2a4; clip-path: polygon(0 0, 100% 0, 50% 100%); }
+.reel-marker::after { bottom: 0; transform: rotate(180deg); }
+.box-stage[aria-busy="true"] .reel-track { animation: reel-spin 3.2s cubic-bezier(.12,.52,.18,1) both; }
+.box-stage[aria-busy="true"] .reel-window + .reel-window .reel-track { animation-duration: 3.5s; }
+@keyframes reel-spin {
+  from { transform: translateX(calc(-.5 * var(--card) - 6 * var(--pitch))); }
+  to { transform: translateX(calc(-.5 * var(--card) - var(--winning-slot) * var(--pitch))); }
 }
 .review-pdf[hidden] { display: none; }
 .pdf-import-status:not(:empty) { font-size: .88rem; margin-top: 10px; }
 .review-pdf { margin-top: 6px; }
 @media (prefers-reduced-motion: reduce) {
-  .box-prizes, .box-stage[aria-busy="true"] .pin-parcel, .box-stage[aria-busy="true"] .pin-parcel::before, .box-stage[aria-busy="true"] .box-display::before { animation: none; }
+  .box-stage[aria-busy="true"] .reel-track { animation: none; }
 }

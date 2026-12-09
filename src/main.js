@@ -6,7 +6,7 @@ import {
   ChevronLeft, ChevronRight, CircleCheck, CircleHelp, Clock3, FileUp, History, LayoutGrid,
   LockKeyhole, MapPin, Pencil, Plus, Settings, X, CloudRain, Flame, Flower2, Gift, Moon, Sun, createIcons,
 } from 'lucide';
-import { drawPins, pins } from './lootboxes.js';
+import { drawPins, pinReel, pins } from './lootboxes.js';
 import { classifyImport } from './timetable-parser.js';
 import { createPdfViewer } from './pdf-viewer.js';
 import {
@@ -347,16 +347,22 @@ function pinArt(pin) {
   return `<span class="pin-art tier-${pin.tier.toLowerCase()}" aria-hidden="true">${icon(pin.icon, 28)}</span>`;
 }
 
+function reelLane({ cards, stop }) {
+  return `<div class="reel-window" style="--winning-slot:${stop}">
+    <div class="reel-track">${cards.map((pin, index) => `<div class="reel-card tier-${pin.tier.toLowerCase()}"${index === stop ? ' data-landing' : ''}>
+      ${pinArt(pin)}<strong>${pin.name}</strong><small>${pin.tier}</small></div>`).join('')}</div>
+    <div class="reel-marker"></div>
+  </div>`;
+}
+
 function lootboxesPage() {
   const { counts = {}, last = [], opened = 0 } = openingBox?.before ?? state.lootboxes ?? {};
   const latest = pins.filter((pin) => last.includes(pin.tier));
-  const parcel = `<div class="pin-parcel"><span>${icon('gift', 36)}</span></div>`;
+  const lanes = openingBox?.reels ?? (latest.length ? latest : [pins[2]]).map((pin) => pinReel(pin));
   const collected = pins.filter((pin) => counts[pin.tier] > 0).length;
   return `${header('Lootboxes', 'Open a free box and collect all five enamel pins.')}
     <section class="card box-stage" aria-busy="${Boolean(openingBox)}">
-      <div class="box-display" aria-hidden="true">
-        ${openingBox ? `${parcel}<div class="box-prizes">${openingBox.drops.map(pinArt).join('')}</div>` : latest.length ? latest.map(pinArt).join('') : parcel}
-      </div>
+      <div class="box-display" aria-hidden="true">${lanes.map(reelLane).join('')}</div>
       <div class="box-info">
         <p class="box-caption">${latest.length && !openingBox ? 'Latest opening' : 'Pin collection'}</p>
         <h2>${latest.length && !openingBox ? latest.map((pin) => pin.name).join(' + ') : 'Daymark pin box'}</h2>
@@ -583,7 +589,7 @@ document.addEventListener('click', async (event) => {
       if (openingBox) break;
       button.disabled = true;
       const drops = drawPins();
-      openingBox = { drops, before: state.lootboxes ?? {} };
+      openingBox = { reels: drops.map((pin) => pinReel(pin, true)), before: state.lootboxes ?? {} };
       try {
         const saved = await updateState((latest) => {
           const collection = latest.lootboxes ??= { opened: 0, counts: {}, last: [] };
@@ -733,7 +739,7 @@ function tick() {
     lessonsOn(data, key).map((lesson) => lessonStatus(data, lesson, key, now))).join(',')}`;
   if (signature !== lastSignature && !modal.open) {
     lastSignature = signature;
-    render(now);
+    if (!openingBox || currentPage() !== 'lootboxes') render(now);
   }
   void remind(now);
 }
@@ -747,7 +753,7 @@ window.addEventListener('hashchange', () => {
 window.addEventListener('storage', (event) => {
   if (event.key === storageKey || event.key === null) {
     state = readState();
-    if (!modal.open) render();
+    if (!modal.open && !(openingBox && currentPage() === 'lootboxes')) render();
   }
 });
 document.addEventListener('visibilitychange', () => {
