@@ -7,6 +7,7 @@ import {
   LockKeyhole, MapPin, Pencil, Plus, Settings, X, CloudRain, Flame, Flower2, Gift, Moon, Sun, createIcons,
 } from 'lucide';
 import { drawPins, pins } from './lootboxes.js';
+import { classifyImport } from './timetable-parser.js';
 import { createPdfViewer } from './pdf-viewer.js';
 import {
   COLORS, WEEKDAYS, WINDOW_MINUTES, activeLessons, checkIn, dateKey, formatDate, history,
@@ -39,6 +40,7 @@ let selectedDate = today;
 let editorDay = weekday(today);
 let state = readState();
 let noticeTimer;
+let openingBox;
 let pdfReview;
 let pdfViewer;
 let returnFocus;
@@ -346,19 +348,20 @@ function pinArt(pin) {
 }
 
 function lootboxesPage() {
-  const { counts = {}, last = [], opened = 0 } = state.lootboxes ?? {};
+  const { counts = {}, last = [], opened = 0 } = openingBox?.before ?? state.lootboxes ?? {};
   const latest = pins.filter((pin) => last.includes(pin.tier));
+  const parcel = `<div class="pin-parcel"><span>${icon('gift', 36)}</span></div>`;
   const collected = pins.filter((pin) => counts[pin.tier] > 0).length;
   return `${header('Lootboxes', 'Open a free box and collect all five enamel pins.')}
-    <section class="card box-stage">
+    <section class="card box-stage" aria-busy="${Boolean(openingBox)}">
       <div class="box-display" aria-hidden="true">
-        ${latest.length ? latest.map(pinArt).join('') : `<div class="pin-parcel"><span>${icon('gift', 36)}</span></div>`}
+        ${openingBox ? `${parcel}<div class="box-prizes">${openingBox.drops.map(pinArt).join('')}</div>` : latest.length ? latest.map(pinArt).join('') : parcel}
       </div>
       <div class="box-info">
-        <p class="box-caption">${latest.length ? 'Latest opening' : 'Pin collection'}</p>
-        <h2>${latest.length ? latest.map((pin) => pin.name).join(' + ') : 'Daymark pin box'}</h2>
-        ${latest.length ? `<div class="result-tiers">${latest.map((pin) => `<span class="tier-${pin.tier.toLowerCase()}">${pin.tier}</span>`).join('')}</div>` : ''}
-        <button class="button primary" data-action="open-box">${icon('gift', 18)} Open lootbox</button>
+        <p class="box-caption">${latest.length && !openingBox ? 'Latest opening' : 'Pin collection'}</p>
+        <h2>${latest.length && !openingBox ? latest.map((pin) => pin.name).join(' + ') : 'Daymark pin box'}</h2>
+        ${latest.length && !openingBox ? `<div class="result-tiers">${latest.map((pin) => `<span class="tier-${pin.tier.toLowerCase()}">${pin.tier}</span>`).join('')}</div>` : ''}
+        <button class="button primary" data-action="open-box" ${openingBox ? 'disabled' : ''}>${icon('gift', 18)} ${openingBox ? 'Opening…' : 'Open lootbox'}</button>
         <p class="box-count">${opened} ${opened === 1 ? 'box' : 'boxes'} opened</p>
       </div>
     </section>
@@ -399,7 +402,10 @@ function render(now = new Date()) {
     </div>${navigation(page, true)}`;
   app.querySelectorAll('.history-entry').forEach((item, index) => { item.open = Boolean(openHistory[index]); });
   if (page === 'timetable') {
-    pdfViewer ??= createPdfViewer();
+    pdfViewer ??= createPdfViewer(importRows, (review) => {
+      pdfReview = { ...review, rows: [...review.rows] };
+      reviewImport();
+    });
     app.querySelector('#content').append(pdfViewer.section);
   }
   renderIcons();
@@ -440,21 +446,10 @@ function openEditor(lesson = { day: editorDay }) {
   </form>`);
 }
 
-function openImport() {
-  showModal('Import a timetable PDF', `<form data-form="pdf">
-    <p class="modal-intro">View the original pages, or read lesson rows from selectable text such as <strong>Monday 09:00–09:45 Maths | B204</strong>.</p>
-    <label class="field file-field"><span>Timetable PDF</span><input type="file" name="pdf" accept=".pdf,application/pdf" required></label>
-    <p class="form-error" tabindex="-1" role="alert"></p>
-    <div class="modal-actions"><button class="button outline" type="button" data-action="close">Cancel</button>
-      <button class="button primary" type="submit">${icon('file-up', 17)} Read PDF</button>
-      <button class="button outline" type="submit" value="view-pages">View pages</button></div>
-  </form>`);
-}
-
 function reviewImport() {
   const { rows, text } = pdfReview;
   showModal('Review imported lessons', `<form data-form="review">
-    <p class="modal-intro">${rows.length ? 'Check the day, room, and times on every row before adding the lessons.' : 'No lesson rows were recognised. Add rows from the extracted text or enter the timetable manually.'}</p>
+    <p class="modal-intro">${rows.length ? 'Check these incomplete, overlapping, or uncertain lessons before adding them.' : 'No lesson rows were recognised. Add rows from the extracted text or enter the timetable manually.'}</p>
     ${text.trim() ? `<details class="source-text"><summary>Extracted PDF text</summary><pre>${escapeHtml(text)}</pre></details>` : ''}
     <div class="import-rows">${rows.map((lesson, index) => `<fieldset>
       <legend>Lesson ${index + 1}</legend><div class="form-grid">${lessonFields(lesson)}</div>
@@ -463,7 +458,6 @@ function reviewImport() {
     <button class="button outline compact add-import-row" type="button" data-action="add-import-row">${icon('plus', 16)} Add row</button>
     <p class="form-error" tabindex="-1" role="alert"></p>
     <div class="modal-actions"><button class="button outline" type="button" data-action="close">Cancel</button>
-      <button class="button outline" type="button" data-action="show-imported-pdf">View original PDF</button>
       <button class="button primary" type="submit" ${rows.length ? '' : 'disabled'}>Add lessons</button></div>
   </form>`);
 }
@@ -474,6 +468,41 @@ function readFields(container) {
     subject: value('subject'), start: value('start'), end: value('end'), room: value('room'),
     day: value('day') === '' ? -1 : Number(value('day')),
   };
+}
+
+function writeLessons(data, rows, existingCount, previous) {
+  const now = new Date();
+  const earlierOccurrence = lessonsOn(data, today).find((lesson) => lesson.id === previous?.id);
+  const hasStartedToday = (lesson) => lesson?.day === weekday(today) && lessonTime(today, lesson.start) <= now;
+  for (const [index, row] of rows.entries()) {
+    const from = hasStartedToday(earlierOccurrence) || hasStartedToday(row) ? shiftDate(today, 1) : today;
+    if (previous) retireLesson(data, previous, from);
+    data.lessons.push({
+      ...row, id: previous?.id || crypto.getRandomValues(new Uint32Array(4)).join('-'), from,
+      color: previous?.color ?? COLORS[(existingCount + index) % COLORS.length],
+    });
+  }
+}
+
+async function importRows(rows) {
+  let batch;
+  const saved = await updateState((latest) => {
+    const existing = activeLessons(latest.real);
+    batch = classifyImport(rows, existing);
+    if (!batch.ready.length && !(batch.duplicates && latest.mode === 'demo')) return false;
+    writeLessons(latest.real, batch.ready, existing.length);
+    latest.mode = 'real';
+  }, false);
+  if (!saved && batch.ready.length) throw new Error('The timetable could not be saved in this browser.');
+  if (saved) {
+    editorDay = batch.ready[0]?.day ?? editorDay;
+    render();
+  }
+  const parts = [];
+  if (batch.ready.length) parts.push(batch.ready.length + (batch.ready.length === 1 ? ' lesson imported.' : ' lessons imported.'));
+  if (batch.duplicates) parts.push(batch.duplicates + ' already included.');
+  if (batch.review.length) parts.push(batch.review.length + ' to review.');
+  return { summary: parts.join(' ') || 'No lesson times were recognised. You can enter lessons from the PDF.', review: batch.review };
 }
 
 async function saveLessons(rows, id = '') {
@@ -502,27 +531,16 @@ async function saveLessons(rows, id = '') {
       remaining.push(row);
     }
 
-    const now = new Date();
-    const earlierOccurrence = lessonsOn(data, today).find((lesson) => lesson.id === id);
-    const hasStartedToday = (lesson) => lesson?.day === weekday(today) && lessonTime(today, lesson.start) <= now;
-    for (const [index, row] of rows.entries()) {
-      const from = hasStartedToday(earlierOccurrence) || hasStartedToday(row) ? shiftDate(today, 1) : today;
-      if (previous) retireLesson(data, previous, from);
-      data.lessons.push({
-        ...row, id: id || crypto.getRandomValues(new Uint32Array(4)).join('-'), from,
-        color: previous?.color ?? COLORS[(existing.length + index) % COLORS.length],
-      });
-    }
+    writeLessons(data, rows, existing.length, previous);
     latest.mode = 'real';
   }, false);
 
   if (error) formError(error);
   if (!saved) return;
-  const sourcePdf = pdfReview?.file;
+  if (pdfReview) pdfViewer.finishReview();
   editorDay = rows[0].day;
   modal.close();
   render();
-  if (sourcePdf) void pdfViewer.select(sourcePdf);
   announce(rows.length === 1 ? 'Lesson saved.' : `${rows.length} lessons added to your timetable.`);
 }
 
@@ -533,12 +551,6 @@ app.addEventListener('change', async (event) => {
   if (saved && enabled) void remind(new Date());
   if (!saved) event.target.checked = !enabled;
 });
-
-function showPdfOnTimetable(file) {
-  modal.close();
-  pdfViewer.section.scrollIntoView({ block: 'start' });
-  void pdfViewer.select(file);
-}
 
 modal.addEventListener('close', () => {
   pdfReview = null;
@@ -553,25 +565,11 @@ modal.addEventListener('submit', async (event) => {
   try {
     if (form.dataset.form === 'lesson') await saveLessons([readFields(form)], form.dataset.id);
     if (form.dataset.form === 'review') await saveLessons([...form.querySelectorAll('fieldset')].map(readFields));
-    if (form.dataset.form === 'pdf') {
-      const file = form.elements.pdf.files[0];
-      if (submit.value === 'view-pages') {
-        showPdfOnTimetable(file);
-        return;
-      }
-      submit.textContent = 'Reading PDF…';
-      const { readTimetable } = await import('./pdf.js');
-      const result = await readTimetable(file);
-      if (!modal.open || !form.isConnected) return;
-      pdfReview = { ...result, file };
-      reviewImport();
-    }
   } catch (error) {
     if (modal.open && form.isConnected) formError(error.message || 'This file could not be read.');
   } finally {
     if (form.isConnected && modal.open) {
       submit.disabled = false;
-      if (form.dataset.form === 'pdf' && submit.value !== 'view-pages') submit.textContent = 'Read PDF';
     }
   }
 });
@@ -582,26 +580,34 @@ document.addEventListener('click', async (event) => {
   const { action, date, day, id, index, step } = button.dataset;
   switch (action) {
     case 'open-box': {
+      if (openingBox) break;
       button.disabled = true;
       const drops = drawPins();
-      const saved = await updateState((latest) => {
-        const collection = latest.lootboxes ??= { opened: 0, counts: {}, last: [] };
-        collection.opened++;
-        collection.last = drops.map((pin) => pin.tier);
-        for (const pin of drops) collection.counts[pin.tier] = (collection.counts[pin.tier] ?? 0) + 1;
-      });
-      if (saved) {
-        announce('You opened ' + drops.map((pin) => pin.tier + ' ' + pin.name).join(' and ') + '.');
-        app.querySelector('[data-action="open-box"]')?.focus({ preventScroll: true });
-        if (!matchMedia('(prefers-reduced-motion: reduce)').matches) {
-          app.querySelector('.box-display')?.animate([{ opacity: 0.3, transform: 'scale(.94)' }, { opacity: 1, transform: 'scale(1)' }], 320);
+      openingBox = { drops, before: state.lootboxes ?? {} };
+      try {
+        const saved = await updateState((latest) => {
+          const collection = latest.lootboxes ??= { opened: 0, counts: {}, last: [] };
+          collection.opened++;
+          collection.last = drops.map((pin) => pin.tier);
+          for (const pin of drops) collection.counts[pin.tier] = (collection.counts[pin.tier] ?? 0) + 1;
+        }, false);
+        if (!saved) break;
+        if (currentPage() === 'lootboxes' && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
+          render();
+          await Promise.allSettled(app.querySelector('.box-display').getAnimations({ subtree: true }).map((animation) => animation.finished));
         }
-      } else button.disabled = false;
+        if (currentPage() === 'lootboxes') {
+          announce('You opened ' + drops.map((pin) => pin.tier + ' ' + pin.name).join(' and ') + '.');
+        }
+      } finally {
+        openingBox = null;
+        if (currentPage() === 'lootboxes') {
+          render();
+          app.querySelector('[data-action="open-box"]')?.focus({ preventScroll: true });
+        }
+      }
       break;
     }
-    case 'show-imported-pdf':
-      showPdfOnTimetable(pdfReview.file);
-      break;
     case 'shift-week':
     case 'select-date':
       selectedDate = date ?? shiftDate(selectedDate, Number(step));
@@ -621,7 +627,7 @@ document.addEventListener('click', async (event) => {
       openEditor(activeLessons(state.real).find((lesson) => lesson.id === id));
       break;
     case 'import':
-      openImport();
+      pdfViewer.choose();
       break;
     case 'close':
       modal.close();

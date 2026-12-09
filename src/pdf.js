@@ -1,4 +1,6 @@
-import { getDocument, GlobalWorkerOptions } from 'pdfjs-dist';
+import { parseTimetablePage } from './timetable-parser.js';
+import { validLesson } from './schedule.js';
+import { getDocument, GlobalWorkerOptions, OPS } from 'pdfjs-dist';
 import workerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
 
 GlobalWorkerOptions.workerSrc = workerUrl;
@@ -23,72 +25,47 @@ export async function openPdf(file) {
   return getDocument({ data: await file.arrayBuffer(), isEvalSupported: false, BinaryDataFactory: PdfResources });
 }
 
-const DAYS = /\b(mon(?:day)?|tue(?:sday)?|wed(?:nesday)?|thu(?:rsday)?|fri(?:day)?|sat(?:urday)?|sun(?:day)?)\b/i;
-const DAY_INDEX = ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'];
-const TIME_RANGE = /(\d{1,2})[:.](\d{2})\s*(?:[-–—]|to)\s*(\d{1,2})[:.](\d{2})/i;
-
-export function extractLessons(text) {
-  let day = -1;
-  const rows = [];
-  for (const line of text.split('\n')) {
-    const range = line.match(TIME_RANGE);
-    const dayLabel = line.match(DAYS);
-    if (dayLabel && (!range || dayLabel.index < range.index)) {
-      day = DAY_INDEX.indexOf(dayLabel[0].toLowerCase().slice(0, 3));
-    }
-    if (!range) continue;
-
-    const details = [line.slice(0, range.index).replace(DAYS, ''), line.slice(range.index + range[0].length)]
-      .join(' ').replace(/^[\s|,;:\-]+|[\s|,;:\-]+$/g, '');
-    const roomLabel = details.match(/\broom\s*[:#]?\s*(.+)$/i);
-    const columns = details.split(/\s*[|;]\s*|\s{2,}/);
-    const subject = roomLabel ? details.slice(0, roomLabel.index).replace(/[\s|,;:\-]+$/g, '') : columns[0];
-    const room = roomLabel ? roomLabel[1].trim() : (columns[1] || '');
-    const [, fromHour, fromMinute, toHour, toMinute] = range;
-    rows.push({
-      day,
-      start: `${fromHour.padStart(2, '0')}:${fromMinute}`,
-      end: `${toHour.padStart(2, '0')}:${toMinute}`,
-      subject: subject.trim().slice(0, 80),
-      room: room.slice(0, 40),
-    });
-  }
-  return rows;
+async function shouldReadImage(page, words, rows) {
+  if (!words.length) return true;
+  if (rows.some(validLesson)) return false;
+  const { fnArray } = await page.getOperatorList();
+  return fnArray.some((op) => op === OPS.paintImageXObject || op === OPS.paintInlineImageXObject);
 }
 
-export async function readTimetable(file) {
-  if (file.size > 10 * 1024 * 1024) throw new Error('Choose a PDF smaller than 10 MB.');
-  const loading = await openPdf(file);
+export async function readTimetable(pdf, progress) {
+  if (pdf.numPages > 30) throw new Error('For automatic import, choose a timetable with 30 pages or fewer.');
+  const rows = [];
+  const text = [];
+  let day = -1;
+  let reader;
   try {
-    const pdf = await loading.promise;
-    if (pdf.numPages > 30) throw new Error('Choose a timetable PDF with 30 pages or fewer.');
-    const pages = [];
     for (let number = 1; number <= pdf.numPages; number++) {
+      progress('Reading page ' + number + ' of ' + pdf.numPages + '…');
       const page = await pdf.getPage(number);
-      const content = await page.getTextContent();
-      const lines = [];
-      for (const item of content.items) {
-        if (!('str' in item) || !item.str.trim()) continue;
-        const [, , , , x, y] = item.transform;
-        let line = lines.find((candidate) => Math.abs(candidate.y - y) < 3);
-        if (!line) {
-          line = { y, items: [] };
-          lines.push(line);
+      try {
+        const { items } = await page.getTextContent();
+        const words = items.filter((item) => item.str?.trim()).map((item) => ({
+          text: item.str.trim(), x: item.transform[4], y: -item.transform[5],
+          width: item.width, height: item.height,
+        }));
+        let parsed = parseTimetablePage(words, day);
+        if (await shouldReadImage(page, words, parsed.rows)) {
+          progress('Reading the image on page ' + number + ' of ' + pdf.numPages + '…');
+          const { createScanReader } = await import('./scan-reader.js');
+          reader ??= await createScanReader();
+          const scanned = parseTimetablePage(await reader.read(page), day);
+          if (scanned.rows.length || !parsed.text) parsed = scanned;
         }
-        line.items.push({ x, end: x + item.width, text: item.str });
+        day = parsed.day;
+        rows.push(...parsed.rows);
+        if (rows.length > 150) throw new Error('Choose a smaller section with up to 150 lesson rows.');
+        text.push(parsed.text);
+      } finally {
+        page.cleanup();
       }
-      pages.push(lines.sort((a, b) => b.y - a.y).map(({ items }) =>
-        items.sort((a, b) => a.x - b.x).reduce((result, part, index) => {
-          const gap = index > 0 && part.x - items[index - 1].end > 14;
-          return result + (index ? (gap ? '  ' : ' ') : '') + part.text.trim();
-        }, '')
-      ).join('\n'));
     }
-    const text = pages.join('\n\n');
-    const rows = extractLessons(text);
-    if (rows.length > 150) throw new Error('This PDF contains more than 150 lesson rows. Import a smaller section.');
-    return { text, rows };
+    return { rows, text: text.join('\n\n') };
   } finally {
-    await loading.destroy();
+    if (reader) await reader.close();
   }
 }

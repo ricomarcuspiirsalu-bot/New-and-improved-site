@@ -350,3 +350,37 @@ dialog::backdrop { background: #24183e78; }
   .box-display { min-height: 145px; }
   .pin-collection { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
+
+.box-display { position: relative; overflow: hidden; isolation: isolate; }
+.box-prizes { display: flex; justify-content: center; align-items: center; gap: 14px; position: absolute; inset: 0; animation: pin-unbox 1.65s both; }
+.box-stage[aria-busy="true"] .pin-parcel { animation: parcel-unbox 1.65s both; }
+.box-stage[aria-busy="true"] .pin-parcel::before { transform-origin: 12% 100%; animation: lid-unbox 1.65s both; }
+.box-stage[aria-busy="true"] .box-display::before { content: ''; position: absolute; width: 235px; aspect-ratio: 1; background: repeating-conic-gradient(from 6deg, transparent 0deg 21deg, #fff8 22deg 27deg, transparent 28deg 45deg); mask-image: radial-gradient(circle, #000 20%, transparent 70%); animation: unbox-rays 1.65s both; }
+@keyframes parcel-unbox {
+  0%, 12% { transform: rotate(-8deg); }
+  21%, 37% { transform: translateX(4px) rotate(4deg); }
+  29%, 44% { transform: translateX(-4px) rotate(-13deg); }
+  51% { transform: scale(1.05, .91) rotate(-4deg); opacity: 1; }
+  72%, 100% { transform: translateY(80px) scale(.85); opacity: 0; }
+}
+@keyframes lid-unbox {
+  0%, 44% { transform: none; }
+  67%, 100% { transform: translate(-16px, -100px) rotate(-40deg); }
+}
+@keyframes pin-unbox {
+  0%, 48% { transform: translateY(12px) scale(.14); opacity: 0; }
+  70% { transform: translateY(-14px) scale(1.12); opacity: 1; }
+  86% { transform: translateY(3px) scale(.98); }
+  100% { transform: none; opacity: 1; }
+}
+@keyframes unbox-rays {
+  0%, 45% { opacity: 0; transform: scale(.3); }
+  70% { opacity: 1; }
+  100% { opacity: 0; transform: rotate(20deg) scale(1.6); }
+}
+.review-pdf[hidden] { display: none; }
+.pdf-import-status:not(:empty) { font-size: .88rem; margin-top: 10px; }
+.review-pdf { margin-top: 6px; }
+@media (prefers-reduced-motion: reduce) {
+  .box-prizes, .box-stage[aria-busy="true"] .pin-parcel, .box-stage[aria-busy="true"] .pin-parcel::before, .box-stage[aria-busy="true"] .box-display::before { animation: none; }
+}

@@ -33,19 +33,21 @@ async function renderPage(pdf, number) {
   return canvas;
 }
 
-export function createPdfViewer() {
+export function createPdfViewer(importRows, showReview) {
   const section = document.createElement('section');
   section.className = 'card pdf-reference';
   section.setAttribute('aria-labelledby', 'pdf-reference-heading');
   section.innerHTML = `<div class="pdf-heading"><div><h2 id="pdf-reference-heading">PDF viewer</h2>
-    <p class="pdf-description">Add a PDF to view its pages and pictures here.</p></div>
+    <p class="pdf-description">Add a timetable PDF to import lessons and view its pages.</p></div>
     <button class="button outline choose-pdf" type="button">Add PDF</button>
     <input type="file" accept=".pdf,application/pdf" aria-label="PDF to display" hidden></div>
-    <p class="pdf-message" role="status"></p><div class="pdf-paper" hidden></div>
+    <p class="pdf-message" role="status"></p><p class="pdf-import-status" role="status"></p>
+    <button class="button compact outline review-pdf" type="button" hidden>Review lessons</button><div class="pdf-paper" hidden></div>
     <div class="pdf-controls" hidden><div class="pdf-pagination">
     <button class="button compact outline prev" type="button">Previous</button>
     <span class="pdf-page-number" aria-live="polite"></span>
     <button class="button compact outline next" type="button">Next</button></div>
+    <button class="button compact outline reread" type="button">Import lessons again</button>
     <button class="button compact outline remove" type="button">Remove PDF</button></div>`;
   const find = (selector) => section.querySelector(selector);
   const paper = find('.pdf-paper');
@@ -54,6 +56,7 @@ export function createPdfViewer() {
   let documentTask;
   let pdf;
   let pageNumber = 0;
+  let review;
   let busy = false;
   let queue = Promise.resolve();
 
@@ -62,6 +65,7 @@ export function createPdfViewer() {
     find('.prev').disabled = busy || pageNumber <= 1;
     find('.next').disabled = busy || pageNumber >= (pdf?.numPages ?? 0);
     find('.remove').disabled = busy;
+    find('.reread').disabled = busy;
     find('.pdf-controls').hidden = !pdf;
     paper.hidden = !pdf;
     find('.choose-pdf').textContent = pdf ? 'Replace PDF' : 'Add PDF';
@@ -99,6 +103,9 @@ export function createPdfViewer() {
       pageNumber = 1;
       paper.replaceChildren(canvas);
       find('.pdf-description').textContent = file.name;
+      find('.pdf-import-status').textContent = '';
+      clearReview();
+      controls();
       if (old) await old.destroy();
     } finally {
       if (task !== documentTask) await task.destroy();
@@ -107,8 +114,32 @@ export function createPdfViewer() {
     if (save) {
       try { await storedFile('put', file); }
       catch { message.textContent = 'This PDF is available for this visit. Browser storage could not save it.'; }
+      await importDocument();
     }
   }
+
+  function clearReview() {
+    review = null;
+    find('.review-pdf').hidden = true;
+  }
+  async function importDocument() {
+    const status = find('.pdf-import-status');
+    clearReview();
+    try {
+      const { readTimetable } = await import('./pdf.js');
+      const parsed = await readTimetable(pdf, (text) => { status.textContent = text; });
+      const result = await importRows(parsed.rows);
+      status.textContent = result.summary;
+      if (result.review.length || !parsed.rows.length) {
+        review = { rows: result.review, text: parsed.text };
+        find('.review-pdf').hidden = false;
+      }
+    } catch (error) {
+      status.textContent = 'Automatic import could not finish. ' + (error.message || 'Try reading the PDF again.');
+    }
+  }
+  find('.review-pdf').onclick = () => showReview(review);
+  find('.reread').onclick = () => run(importDocument);
 
   function select(file) {
     return run(() => display(file, true));
@@ -123,7 +154,10 @@ export function createPdfViewer() {
   find('.choose-pdf').onclick = () => picker.click();
   picker.onchange = () => {
     const file = picker.files[0];
-    if (file) void select(file);
+    if (file) {
+      section.scrollIntoView({ block: 'start' });
+      void select(file);
+    }
     picker.value = '';
   };
   find('.prev').onclick = () => changePage(-1);
@@ -136,8 +170,10 @@ export function createPdfViewer() {
     documentTask = pdf = undefined;
     pageNumber = 0;
     paper.replaceChildren();
-    find('.pdf-description').textContent = 'Add a PDF to view its pages and pictures here.';
+    find('.pdf-description').textContent = 'Add a timetable PDF to import lessons and view its pages.';
     message.textContent = status;
+    clearReview();
+    find('.pdf-import-status').textContent = '';
   });
 
   void run(async () => {
@@ -145,5 +181,11 @@ export function createPdfViewer() {
     try { saved = await storedFile('get'); } catch { return; }
     if (saved) await display(saved, false);
   });
-  return { section, select };
+  return {
+    section, choose: () => picker.click(),
+    finishReview() {
+      clearReview();
+      find('.pdf-import-status').textContent = 'Reviewed lessons saved to your timetable.';
+    },
+  };
 }
