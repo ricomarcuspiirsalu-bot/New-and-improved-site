@@ -3,6 +3,26 @@ import workerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
 
 GlobalWorkerOptions.workerSrc = workerUrl;
 
+// Use bundled PDF.js resources for scanned images and fonts, including in the offline HTML.
+const assets = import.meta.glob('/node_modules/pdfjs-dist/{cmaps/*.bcmap,standard_fonts/*.{pfb,ttf},wasm/{openjpeg,jbig2,qcms_bg}.wasm}', {
+  eager: true, import: 'default', query: '?url',
+});
+const assetUrls = new Map(Object.entries(assets).map(([path, url]) => [path.split('/').pop(), url]));
+
+class PdfResources {
+  async fetch({ filename }) {
+    const url = assetUrls.get(filename);
+    if (!url) throw new Error('Missing PDF resource: ' + filename);
+    const response = await fetch(url);
+    if (!response.ok) throw new Error('Could not load PDF resource: ' + filename);
+    return new Uint8Array(await response.arrayBuffer());
+  }
+}
+
+export async function openPdf(file) {
+  return getDocument({ data: await file.arrayBuffer(), isEvalSupported: false, BinaryDataFactory: PdfResources });
+}
+
 const DAYS = /\b(mon(?:day)?|tue(?:sday)?|wed(?:nesday)?|thu(?:rsday)?|fri(?:day)?|sat(?:urday)?|sun(?:day)?)\b/i;
 const DAY_INDEX = ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'];
 const TIME_RANGE = /(\d{1,2})[:.](\d{2})\s*(?:[-–—]|to)\s*(\d{1,2})[:.](\d{2})/i;
@@ -38,7 +58,7 @@ export function extractLessons(text) {
 
 export async function readTimetable(file) {
   if (file.size > 10 * 1024 * 1024) throw new Error('Choose a PDF smaller than 10 MB.');
-  const loading = getDocument({ data: await file.arrayBuffer(), isEvalSupported: false });
+  const loading = await openPdf(file);
   try {
     const pdf = await loading.promise;
     if (pdf.numPages > 30) throw new Error('Choose a timetable PDF with 30 pages or fewer.');
