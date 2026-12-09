@@ -1,4 +1,5 @@
-import { parseTimetablePage } from './timetable-parser.js';
+import { classifyImport, parseTimetablePage } from './timetable-parser.js';
+import { readTaggedGrid } from './pdf-cards.js';
 import { validLesson } from './schedule.js';
 import { getDocument, GlobalWorkerOptions, OPS } from 'pdfjs-dist';
 import workerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
@@ -36,6 +37,7 @@ export async function readTimetable(pdf, progress) {
   if (pdf.numPages > 30) throw new Error('For automatic import, choose a timetable with 30 pages or fewer.');
   const rows = [];
   const text = [];
+  const legacyRows = [];
   let day = -1;
   let reader;
   try {
@@ -48,8 +50,12 @@ export async function readTimetable(pdf, progress) {
           text: item.str.trim(), x: item.transform[4], y: -item.transform[5],
           width: item.width, height: item.height,
         }));
-        let parsed = parseTimetablePage(words, day);
-        if (await shouldReadImage(page, words, parsed.rows)) {
+        const grid = await readTaggedGrid(page, pdf.fingerprints[0]);
+        let parsed = parseTimetablePage(words, day, { centeredDays: !grid });
+        if (grid) {
+          legacyRows.push(...parsed.rows);
+          parsed = { ...parsed, rows: grid, day: grid.at(-1).day };
+        } else if (await shouldReadImage(page, words, parsed.rows)) {
           progress('Reading the image on page ' + number + ' of ' + pdf.numPages + '…');
           const { createScanReader } = await import('./scan-reader.js');
           reader ??= await createScanReader();
@@ -64,7 +70,7 @@ export async function readTimetable(pdf, progress) {
         page.cleanup();
       }
     }
-    return { rows, text: text.join('\n\n') };
+    return { rows, legacyRows: classifyImport(legacyRows, []).ready, text: text.join('\n\n') };
   } finally {
     if (reader) await reader.close();
   }

@@ -3,7 +3,7 @@ import { overlap, validLesson } from './schedule.js';
 const dayNames = [
   ['monday', 'mon', 'esmaspäev', 'esm', 'e'], ['tuesday', 'tues', 'tue', 'teisipäev', 'tei', 't'],
   ['wednesday', 'wed', 'kolmapäev', 'kol', 'k'], ['thursday', 'thurs', 'thu', 'neljapäev', 'nel', 'n'],
-  ['friday', 'fri', 'reede', 'ree', 'r'], ['saturday', 'sat', 'laupäev', 'lau', 'l'],
+  ['friday', 'fri', 'reede', 'ree', 'r', 'f'], ['saturday', 'sat', 'laupäev', 'lau', 'l'],
   ['sunday', 'sun', 'pühapäev', 'püh', 'p'],
 ];
 const dayIndex = new Map(dayNames.flatMap((names, day) => names.map((name) => [name, day])));
@@ -18,7 +18,7 @@ function time(hour, minute, suffix) {
   return String(h).padStart(2, '0') + ':' + minute;
 }
 
-function times(text) {
+export function times(text) {
   return [...text.matchAll(new RegExp(rangePattern, 'gi'))].map((match) => {
     const [, h1, m1, firstSuffix, h2, m2, lastSuffix] = match;
     let start = time(h1, m1, firstSuffix || lastSuffix);
@@ -30,6 +30,10 @@ function times(text) {
     }
     return { start, end, index: match.index, length: match[0].length };
   });
+}
+
+export function weekdayLabel(text) {
+  return dayIndex.get(text.trim().toLowerCase());
 }
 
 function dayLabels(text) {
@@ -97,8 +101,43 @@ function gridCells(items, columns) {
   return cells;
 }
 
-export function parseTimetablePage(items, previousDay = -1) {
-  const lines = linesOf(items);
+// Some grids centre the weekday in a tall row of wrapped subjects. Move its
+// marker to the first line in that row before assembling the cell text.
+function alignCenteredWeekdays(lines) {
+  const headers = lines.map((line, at) => ({ at, labels: positionedLabels(line, times).filter((label) => label.end) }))
+    .filter(({ labels }) => labels.length >= 2);
+  for (const [i, header] of headers.entries()) {
+    const { labels, at } = header;
+    const gutter = labels[0].x - (labels[1].x - labels[0].x) / 2;
+    const body = lines.slice(at + 1, headers[i + 1]?.at);
+    const anchors = body.flatMap((line) => {
+      const item = line.find((word) => word.x + word.width / 2 < gutter && weekdayLabel(word.text) !== undefined);
+      return item ? [{ item, line, y: item.y - item.height / 2 }] : [];
+    });
+    if (anchors.length < 2 || new Set(anchors.map(({ item }) => weekdayLabel(item.text))).size !== anchors.length) continue;
+    const center = (line) => {
+      const word = line.find((item) => item.x + item.width / 2 >= gutter);
+      return word && word.y - word.height / 2;
+    };
+    const first = anchors[0];
+    const above = first.y - (anchors[1].y - first.y) / 2;
+    if (!body.slice(0, body.indexOf(first.line)).some((line) => center(line) >= above)) continue;
+    for (const [j, anchor] of anchors.entries()) {
+      const boundary = j ? (anchors[j - 1].y + anchor.y) / 2 : above;
+      const target = body.find((line) => center(line) >= boundary && center(line) <= anchor.y);
+      if (target && target !== anchor.line) {
+        anchor.line.splice(anchor.line.indexOf(anchor.item), 1);
+        target.unshift(anchor.item);
+      }
+    }
+  }
+  return lines.filter((line) => line.length);
+}
+
+export function parseTimetablePage(items, previousDay = -1, { centeredDays = true } = {}) {
+  const original = linesOf(items);
+  const text = original.map(lineText).join('\n');
+  const lines = centeredDays ? alignCenteredWeekdays(original) : original;
   const rows = [];
   let day = previousDay;
   let columns;
@@ -176,17 +215,20 @@ export function parseTimetablePage(items, previousDay = -1) {
       rows.push(row);
     }
   }
-  return { rows, day, text: lines.map(lineText).join('\n') };
+  return { rows, day, text };
+}
+
+export function lessonKey(row) {
+  return JSON.stringify([row.day, row.start, row.end, row.subject.trim().toLowerCase(), row.room.trim().toLowerCase()]);
 }
 
 export function classifyImport(rows, existing) {
   const unique = [];
   let duplicates = 0;
-  const key = (row) => JSON.stringify([row.day, row.start, row.end, row.subject.trim().toLowerCase(), row.room.trim().toLowerCase()]);
-  const known = new Set(existing.map(key));
+  const known = new Set(existing.map(lessonKey));
   for (const row of rows) {
-    if (known.has(key(row))) duplicates++;
-    else { unique.push(row); known.add(key(row)); }
+    if (known.has(lessonKey(row)) || row.choices?.some((choice) => known.has(lessonKey({ ...row, ...choice })))) duplicates++;
+    else { unique.push(row); known.add(lessonKey(row)); }
   }
   const ready = [];
   const review = [];

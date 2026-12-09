@@ -7,7 +7,7 @@ import {
   LockKeyhole, MapPin, Pencil, Plus, Settings, X, CloudRain, Flame, Flower2, Gift, Moon, Sun, createIcons,
 } from 'lucide';
 import { drawPins, pinReel, pins } from './lootboxes.js';
-import { classifyImport } from './timetable-parser.js';
+import { classifyImport, lessonKey } from './timetable-parser.js';
 import { createPdfViewer } from './pdf-viewer.js';
 import {
   COLORS, WEEKDAYS, WINDOW_MINUTES, activeLessons, checkIn, dateKey, formatDate, history,
@@ -452,13 +452,21 @@ function openEditor(lesson = { day: editorDay }) {
   </form>`);
 }
 
+function groupChoice(lesson, index) {
+  if (!lesson.choices) return '';
+  return `<label class="field"><span>Class option</span><select data-choice-row="${index}">
+    <option value="">Choose your class</option>${lesson.choices.map((choice, i) =>
+      `<option value="${i}" ${choice.subject === lesson.subject ? 'selected' : ''}>${escapeHtml(choice.subject)}</option>`).join('')}
+    </select></label>`;
+}
+
 function reviewImport() {
   const { rows, text } = pdfReview;
   showModal('Review imported lessons', `<form data-form="review">
-    <p class="modal-intro">${rows.length ? 'Check these incomplete, overlapping, or uncertain lessons before adding them.' : 'No lesson rows were recognised. Add rows from the extracted text or enter the timetable manually.'}</p>
+    <p class="modal-intro">${rows.length ? 'Choose your class where the timetable lists alternatives and check the details before adding these lessons.' : 'No lesson rows were recognised. Add rows from the extracted text or enter the timetable manually.'}</p>
     ${text.trim() ? `<details class="source-text"><summary>Extracted PDF text</summary><pre>${escapeHtml(text)}</pre></details>` : ''}
     <div class="import-rows">${rows.map((lesson, index) => `<fieldset>
-      <legend>Lesson ${index + 1}</legend><div class="form-grid">${lessonFields(lesson)}</div>
+      <legend>Lesson ${index + 1}</legend>${groupChoice(lesson, index)}<div class="form-grid">${lessonFields(lesson)}</div>
       <button class="button outline compact" type="button" data-action="remove-import-row" data-index="${index}">Remove row</button>
     </fieldset>`).join('')}</div>
     <button class="button outline compact add-import-row" type="button" data-action="add-import-row">${icon('plus', 16)} Add row</button>
@@ -490,22 +498,32 @@ function writeLessons(data, rows, existingCount, previous) {
   }
 }
 
-async function importRows(rows) {
+async function importRows(rows, legacyRows) {
+  const legacyKeys = new Set(legacyRows.map(lessonKey));
+  const correctedKeys = new Set(rows.map(lessonKey));
   let batch;
+  let replaced;
   const saved = await updateState((latest) => {
+    // Only the old automatic importer saved uncertain=false. Editing a lesson
+    // removes that marker, so a student's manual changes are kept.
+    const old = activeLessons(latest.real).filter((lesson) => lesson.uncertain === false &&
+      legacyKeys.has(lessonKey(lesson)) && !correctedKeys.has(lessonKey(lesson)));
+    replaced = old.length;
+    for (const lesson of old) retireLesson(latest.real, lesson, today);
     const existing = activeLessons(latest.real);
     batch = classifyImport(rows, existing);
-    if (!batch.ready.length && !(batch.duplicates && latest.mode === 'demo')) return false;
+    if (!replaced && !batch.ready.length && !(batch.duplicates && latest.mode === 'demo')) return false;
     writeLessons(latest.real, batch.ready, existing.length);
     latest.mode = 'real';
   }, false);
-  if (!saved && batch.ready.length) throw new Error('The timetable could not be saved in this browser.');
+  if (!saved && (batch.ready.length || replaced)) throw new Error('The timetable could not be saved in this browser.');
   if (saved) {
     editorDay = batch.ready[0]?.day ?? editorDay;
     render();
   }
   const parts = [];
   if (batch.ready.length) parts.push(batch.ready.length + (batch.ready.length === 1 ? ' lesson imported.' : ' lessons imported.'));
+  if (replaced) parts.push(replaced + (replaced === 1 ? ' previous reading corrected.' : ' previous readings corrected.'));
   if (batch.duplicates) parts.push(batch.duplicates + ' already included.');
   if (batch.review.length) parts.push(batch.review.length + ' to review.');
   return { summary: parts.join(' ') || 'No lesson times were recognised. You can enter lessons from the PDF.', review: batch.review };
@@ -561,6 +579,15 @@ app.addEventListener('change', async (event) => {
 modal.addEventListener('close', () => {
   pdfReview = null;
   if (returnFocus?.isConnected) returnFocus.focus();
+});
+
+modal.addEventListener('change', (event) => {
+  const select = event.target.closest('select[data-choice-row]');
+  if (!select) return;
+  const choice = pdfReview.rows[Number(select.dataset.choiceRow)].choices[select.value];
+  const fieldset = select.closest('fieldset');
+  fieldset.querySelector('[name=subject]').value = choice?.subject || '';
+  fieldset.querySelector('[name=room]').value = choice?.room || '';
 });
 
 modal.addEventListener('submit', async (event) => {
@@ -640,7 +667,7 @@ document.addEventListener('click', async (event) => {
       break;
     case 'remove-import-row':
     case 'add-import-row': {
-      pdfReview.rows = [...modal.querySelectorAll('fieldset')].map(readFields);
+      pdfReview.rows = [...modal.querySelectorAll('fieldset')].map((fieldset, i) => ({ ...pdfReview.rows[i], ...readFields(fieldset) }));
       if (action === 'add-import-row') pdfReview.rows.push({ day: editorDay });
       else pdfReview.rows.splice(Number(index), 1);
       reviewImport();

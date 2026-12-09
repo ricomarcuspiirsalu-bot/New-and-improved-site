@@ -53,3 +53,21 @@ test('interprets shared AM/PM suffixes and preserves subjects starting with Am',
     ['13:15', '14:00', 'Art'], ['11:30', '13:00', 'Music'], ['09:00', '09:45', 'American Literature'],
   ]);
 });
+
+test('accepts both the Estonian R and the English F as Friday labels', () => {
+  for (const letter of ['R', 'F']) {
+    const { rows } = parseTimetablePage(page([[letter], ['09:00–09:45 Muusika']]));
+    assert.equal(rows[0].day, 4);
+  }
+});
+
+test('keeps wrapped lines above a centred weekday label in that weekday’s row', () => {
+  const { rows } = parseTimetablePage(page([
+    ['', '09:00–09:45', '10:00–10:45'],
+    ['', 'World', 'Biology'], ['E', 'History', 'Room B9'], ['', '', ''],
+    ['', 'Music', ''], ['T', 'Room A2', 'Art'], ['', '', 'Club'],
+  ]));
+  assert.deepEqual(rows.map((r) => [r.day, r.subject, r.room]), [
+    [0, 'World History', ''], [0, 'Biology', 'B9'], [1, 'Music', 'A2'], [1, 'Art Club', ''],
+  ]);
+});
